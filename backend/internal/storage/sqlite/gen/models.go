@@ -292,6 +292,7 @@ type Conversation struct {
 	ActiveBranchID             string
 	OpencodeMode               string
 	AutoCompactWindow          string
+	WorkspaceFolder            string
 }
 
 type ConversationActivity struct {
@@ -800,6 +801,7 @@ type Session struct {
 	DisplayNameExplicit              bool
 	AcceptedDeliveryID               string
 	AcceptedDeliveryLaunchID         string
+	WorkspaceFolder                  string
 }
 
 type SessionAgentAccount struct {
