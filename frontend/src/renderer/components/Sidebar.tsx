@@ -1801,7 +1801,7 @@ const WorkspaceFolderBranch = memo(function WorkspaceFolderBranch({
 					<motion.div
 						initial={prefersReducedMotion ? false : { height: 0, opacity: 0 }}
 						animate={{ height: "auto", opacity: 1 }}
-						exit={prefersReducedMotion ? false : { height: 0, opacity: 0 }}
+						exit={{ height: 0, opacity: 0 }}
 						transition={prefersReducedMotion ? { duration: 0 } : { duration: 0.14, ease: [0.25, 0.46, 0.45, 0.94] }}
 						style={{ overflow: "hidden" }}
 					>
@@ -1855,7 +1855,7 @@ const ProjectItem = memo(function ProjectItem({
 	const projectHeaderRef = useRef<HTMLDivElement>(null);
 	const projectSessionsRef = useRef<HTMLDivElement>(null);
 	const dashboardActive = activeProjectMatches && !selection.activeSessionId && !selection.activeFolder;
-	const orchestrator = newestActiveOrchestrator(workspace.sessions, "");
+	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	const orchestratorActive =
 		activeProjectMatches &&
 		orchestrator !== undefined &&
@@ -1905,7 +1905,7 @@ const ProjectItem = memo(function ProjectItem({
 		[sessionOrder, visibleSessions],
 	);
 	const rootSessions = useMemo(
-		() => (isMultiFolder ? sessions.filter((session) => !workspaceFolderRepoForSession(session, workspace.workspaceRepos)) : sessions),
+		() => (isMultiFolder ? sessions.filter((session) => !workspaceFolderRepoForSession(session, workspace.workspaceRepos ?? EMPTY_WORKSPACE_REPOS)) : sessions),
 		[isMultiFolder, sessions, workspace.workspaceRepos],
 	);
 	// Publish the order shown here so keyboard navigation follows it.
@@ -1973,7 +1973,6 @@ const ProjectItem = memo(function ProjectItem({
 	});
 	// The project's live orchestrator (if any) backs the hover Orchestrator
 	// button: navigate to it when present, otherwise spawn one first.
-	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	const canResumeOrchestrator = useCanResumeAgent(orchestrator, workspace.hostId);
 	const orchestratorReply = useOrchestratorReplyState({
 		projectId: workspace.id,
@@ -2553,7 +2552,7 @@ const ProjectItem = memo(function ProjectItem({
 										workspace={workspace}
 										repo={repo}
 										sessions={sessions.filter((session) =>
-											sessionMatchesWorkspaceFolder(session, repo.relativePath, workspace.workspaceRepos),
+											sessionMatchesWorkspaceFolder(session, repo.relativePath, workspace.workspaceRepos ?? EMPTY_WORKSPACE_REPOS),
 										)}
 										selection={selection}
 										projectKey={projectKey}
