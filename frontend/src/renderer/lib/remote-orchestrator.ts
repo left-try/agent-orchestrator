@@ -15,7 +15,7 @@ export function openRemoteOrchestrator(
 	source: OrchestratorSpawnSource = "sidebar",
 	workspaceFolder?: string,
 ): Promise<string> {
-	const key = `${refKey({ host: hostId, id: projectId, folder: workspaceFolder ?? "" })}:${clean ? "clean" : "ensure"}`;
+	const key = `${refKey({ host: hostId, id: projectId })}:${encodeURIComponent(workspaceFolder ?? "")}:${clean ? "clean" : "ensure"}`;
 	const current = inFlight.get(key);
 	if (current) return current;
 	if (!clean && orchestrator && !sessionAgentExited(orchestrator)) return Promise.resolve(orchestrator.id);

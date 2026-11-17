@@ -249,6 +249,7 @@ var shippedMigrations = map[int64]string{
 	20261101145613011: "20261101145613011_repository_renames.sql",
 	20261101192928401: "20261101192928401_add_shell_terminal_command_owner.sql",
 	20261102100313400: "20261102100313400_lifetime_session_count.sql",
+	20261102133300897: "20261102133300897_session_delete_cascade_indexes.sql",
 	20261102164353715: "20261102164353715_automation_template_metadata.sql",
 	20261103000000000: "20261103000000000_session_import.sql",
 	20261103030401452: "20261103030401452_open_usage_source_kinds.sql",
@@ -284,7 +285,11 @@ var shippedMigrations = map[int64]string{
 // schemaRepairs entry in db.go.
 func burnedVersion(v int64) bool {
 	// 203 was used by the historical Hermes candidate and must not be reused.
-	return v == 22 || v == 203
+	// 20261021083138547 and 20261114173247220 were used by unmerged Docker Agent
+	// builds before the migration moved above main's latest version. 216 and
+	// 20261114174124485 were Open Interpreter draft numbers for the same reason.
+	return v == 22 || v == 203 || v == 20261021083138547 || v == 20261114173247220 ||
+		v == 216 || v == 20261114174124485
 }
 
 // TestMigrationVersionLedger enforces the append-only migration ledger: every

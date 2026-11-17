@@ -55,8 +55,11 @@ func TestPermissionPolicyApprovesOnceOnlyInBypassMode(t *testing.T) {
 func TestSessionModeForAgentMapsNativeAgyAuto(t *testing.T) {
 	init := acpsdk.InitializeResponse{AgentInfo: &acpsdk.Implementation{Name: cliServerAgentName, Version: "1.5.6"}}
 	modeFor := sessionModeForAgent(init)
-	if modeFor == nil || modeFor(ports.PermissionModeAuto) != "auto" {
-		t.Fatalf("native Agy Auto mode = %v", modeFor)
+	if modeFor == nil {
+		t.Fatal("native Agy Auto mode mapping is nil")
+	}
+	if got := modeFor(ports.PermissionModeAuto); got != "auto" {
+		t.Fatalf("native Agy Auto mode = %q, want auto", got)
 	}
 	legacy := acpsdk.InitializeResponse{AgentInfo: &acpsdk.Implementation{Name: serverAgentName, Version: "1.3.0"}}
 	if sessionModeForAgent(legacy) != nil {
@@ -106,6 +109,8 @@ func TestValidateInitializeAdmitsOnlyTestedAntigravityServers(t *testing.T) {
 		info("antigravity-acp", "1.3.0"),
 		info("antigravity-acp", "1.10.2"),
 		info("antigravity-acp", "2.0.0-beta"),
+		info("Antigravity ACP Server", "1.5.4"),
+		info("Antigravity ACP Server", "1.5.6"),
 	} {
 		if err := validateInitialize(ok); err != nil {
 			t.Errorf("validateInitialize(%s %s) = %v", ok.AgentInfo.Name, ok.AgentInfo.Version, err)
@@ -116,6 +121,9 @@ func TestValidateInitializeAdmitsOnlyTestedAntigravityServers(t *testing.T) {
 		info("cline", "3.0.0"),
 		info("antigravity-acp", "1.2.1"),
 		info("antigravity-acp", "dev"),
+		info("Antigravity ACP Server", "1.4.0"),
+		info("Antigravity ACP Server", "1.5.3"),
+		info("Antigravity ACP Server", "dev"),
 	} {
 		if err := validateInitialize(bad); err == nil {
 			t.Errorf("validateInitialize(%+v) admitted an untested server", bad.AgentInfo)
@@ -213,6 +221,86 @@ func TestLaunchPointsTheServerAtItsHarness(t *testing.T) {
 	}})
 	if err != nil || launch.Env[harnessPathEnvVar] != "/custom" || launch.Env[disableWorkspaceTrustEnvVar] != "0" {
 		t.Fatalf("an explicit %s or %s was overridden: %+v, %v", harnessPathEnvVar, disableWorkspaceTrustEnvVar, launch.Env, err)
+	}
+}
+
+func TestResolverLaunchesAgyACPFromANewEnoughCLI(t *testing.T) {
+	bin := t.TempDir()
+	cli := writeExecutable(t, filepath.Join(bin, "agy"))
+	server := writeExecutable(t, filepath.Join(bin, "agy_acp_server"))
+	for _, tc := range []struct {
+		version string
+		err     error
+		wantCLI bool
+	}{
+		{version: "1.5.4", wantCLI: true},
+		{version: "1.5.6\n", wantCLI: true},
+		{version: "2.0.0", wantCLI: true},
+		{version: "1.5.3"},
+		{version: "1.4.9"},
+		{version: "unknown"},
+		{err: errors.New("agy --version failed")},
+	} {
+		r := testResolver(t, nil)
+		r.agyCLI = func(context.Context) (string, error) { return cli, nil }
+		r.cliVersion = func(context.Context, string) (string, error) { return tc.version, tc.err }
+		got, err := r.target(context.Background())
+		if err != nil {
+			t.Fatalf("target(%q, %v): %v", tc.version, tc.err, err)
+		}
+		want := launchTarget{path: server}
+		if tc.wantCLI {
+			want = launchTarget{path: cli, cli: true}
+		}
+		if got != want {
+			t.Errorf("target(%q, %v) = %+v, want %+v", tc.version, tc.err, got, want)
+		}
+	}
+
+	// An explicit server path keeps the separate server even on a new CLI.
+	r := testResolver(t, map[string]string{serverPathEnvVar: server})
+	r.agyCLI = func(context.Context) (string, error) { return cli, nil }
+	r.cliVersion = func(context.Context, string) (string, error) {
+		t.Fatal("version probed despite an explicit server path")
+		return "", nil
+	}
+	if got, err := r.target(context.Background()); err != nil || got != (launchTarget{path: server}) {
+		t.Fatalf("target with override = %+v, %v", got, err)
+	}
+}
+
+func TestLaunchStartsAgyACPWithTheChatDataFolder(t *testing.T) {
+	cli := writeExecutable(t, filepath.Join(t.TempDir(), "agy"))
+	r := testResolver(t, nil)
+	r.agyCLI = func(context.Context) (string, error) { return cli, nil }
+	r.cliVersion = func(context.Context, string) (string, error) { return "1.5.6", nil }
+	cfg := buildConfig(nil, r, nil)
+
+	launch, err := cfg.Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"PATH": "/usr/bin"}})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if launch.Command != cli || !reflect.DeepEqual(launch.Args, []string{"acp", "--app-data-dir", "antigravity-acp"}) {
+		t.Fatalf("launch = %q %v", launch.Command, launch.Args)
+	}
+	if _, set := launch.Env[harnessPathEnvVar]; set || launch.Env[disableWorkspaceTrustEnvVar] != "1" || launch.Env["PATH"] != "/usr/bin" {
+		t.Fatalf("launch env = %v", launch.Env)
+	}
+
+	launch, err = cfg.Launch(context.Background(), acpdriver.LaunchConfig{Env: map[string]string{"GEMINI_HOME": "/srv/gemini"}})
+	want := []string{"acp", "--app-data-dir", "antigravity-acp", "--gemini-dir", "/srv/gemini"}
+	if err != nil || !reflect.DeepEqual(launch.Args, want) {
+		t.Fatalf("launch with GEMINI_HOME = %v, %v; want %v", launch.Args, err, want)
+	}
+
+	// The daemon's own GEMINI_HOME reaches agy as the flag too: `agy acp`
+	// ignores the variable, so without it Chat would write ~/.gemini.
+	inherited := testResolver(t, map[string]string{"GEMINI_HOME": "/srv/daemon-gemini"})
+	inherited.agyCLI, inherited.cliVersion = r.agyCLI, r.cliVersion
+	launch, err = buildConfig(nil, inherited, nil).Launch(context.Background(), acpdriver.LaunchConfig{})
+	want = []string{"acp", "--app-data-dir", "antigravity-acp", "--gemini-dir", "/srv/daemon-gemini"}
+	if err != nil || !reflect.DeepEqual(launch.Args, want) {
+		t.Fatalf("launch with an inherited GEMINI_HOME = %v, %v; want %v", launch.Args, err, want)
 	}
 }
 

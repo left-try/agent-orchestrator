@@ -40,6 +40,7 @@ import { Button, GHOST_PILL_CLASS } from "../ui/button";
 import { agentLabel } from "../../lib/agent-options";
 import { AgentModelPicker, AutoCompactRow, compactsEarly, ToggleRow, type AgentSwitchProps, type PickerSource } from "./AgentSwitchPicker";
 import { ModelMenuChoices } from "./ModelMenuChoices";
+import { queryShown } from "../../lib/dom-selectors";
 import { providerQualifiedChoice } from "../../lib/model-variants";
 import type {
 	ApprovalMode,
@@ -509,6 +510,7 @@ export function TurnSettingsBar({
 					) : null}
 					{!unified && nativeModelMenu && onChange ? (
 						<ModelEffortPicker
+							harness={harness}
 							models={harness === "claude-code" ? displayModels.filter((model) => model.id !== "default") : displayModels}
 							settings={settings}
 							onChange={onChange}
@@ -762,6 +764,7 @@ function claudeChoiceLabels(catalog: { id: string; displayName: string }[]) {
 }
 
 function ModelEffortPicker({
+	harness,
 	models,
 	settings,
 	onChange,
@@ -780,6 +783,7 @@ function ModelEffortPicker({
 	extraOptions = [],
 	onChangeConfigOption,
 }: {
+	harness?: string;
 	models: ChatModel[];
 	settings: TurnSettings;
 	onChange: (next: TurnSettings) => void;
@@ -1068,7 +1072,7 @@ function restoreComposerFocus(event: Event) {
 	const trigger = document.querySelector<HTMLElement>("[data-shortcut-target='model-picker'][data-shortcut-opened]");
 	if (!trigger) return;
 	delete trigger.dataset.shortcutOpened;
-	const composer = document.querySelector<HTMLElement>('[aria-label="Message the agent"]');
+	const composer = queryShown<HTMLElement>('[aria-label="Message the agent"]');
 	if (!composer || composer.getAttribute("aria-disabled") === "true") return;
 	event.preventDefault();
 	composer.focus();
