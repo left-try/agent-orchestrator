@@ -157,6 +157,14 @@ type conversation struct {
 	// streams without a message id after one goes to a new message, so it
 	// renders after the steer instead of growing the reply above it.
 	steerSegment int
+	// messageSegment and thoughtSegment split ID-less prose across tool calls,
+	// plans, thought/message transitions, and steers so interleaved output stays
+	// ordered in the timeline instead of concatenating into a single item.
+	messageSegment int
+	openMessageID  string
+	thoughtSegment int
+	openThoughtID  string
+	settledItems   map[string]bool
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.
 	turnCtx context.Context
@@ -549,11 +557,7 @@ func (c *conversation) ActivateLiveReconnect(ctx context.Context, providerTurnID
 			c.compactingTurnID = providerTurnID
 			c.compactionBefore = c.contextTokens
 		}
-		c.messages = make(map[string]string)
-		c.steerSegment = 0
-		c.thoughts = make(map[string]string)
-		c.nestedMessages = make(map[string]nestedMessageState)
-		c.tools = make(map[string]*toolState)
+		c.resetTurnItemsLocked()
 	}
 	c.mu.Unlock()
 	c.proc.gate.Open()
@@ -626,7 +630,6 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	// Prefer the modern selector when an agent (such as Grok) also advertises
 	// legacy models, matching SetConfigOption and preserving rebuilt catalogs.
 	legacyModel := c.legacyModel && !c.modelConfigOption
-	modelConfigOption := c.modelConfigOption
 	legacyMode := c.legacyMode
 	configOptions := cloneConfigOptions(c.configOptions)
 	c.mu.Unlock()
@@ -642,32 +645,12 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	if optionsFor != nil {
 		options = optionsFor(settings)
 	}
-	// Agy advertises legacy model-effort IDs alongside modern separate model
-	// and thinking-level options. Translate only combinations the live catalog
-	// confirms; preserve unknown values for the normal validation error.
-	if c.harness == domain.HarnessAgy && modelConfigOption {
-		for i := range options {
-			if options[i].ID != "model" || options[i].Value == "" {
-				continue
-			}
-			base, effort := "", ""
-			for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
-				if candidate, ok := strings.CutSuffix(options[i].Value, "-"+level); ok {
-					base, effort = candidate, level
-					break
-				}
-			}
-			if effort != "" {
-				modelOffered, _ := c.configOptionOffers("model", base)
-				effortOffered, _ := c.configOptionOffers("thinking_level", effort)
-				if modelOffered && effortOffered {
-					options[i].Value = base
-					options = append(options, SessionOption{ID: "thinking_level", Value: effort})
-				}
-			}
-			if offered, known := c.configOptionOffers("model", options[i].Value); known && !offered {
-				return fmt.Errorf("%w: ACP session model does not offer %q", ports.ErrChatConfigOptionInvalid, options[i].Value)
-			}
+	var translatedThoughtOption SessionOption
+	if c.harness == domain.HarnessAgy && !legacyModel {
+		var err error
+		options, translatedThoughtOption, err = c.translateAgyTurnOptions(options, configOptions)
+		if err != nil {
+			return err
 		}
 	}
 	// A setting the session already has is skipped (some agents take seconds
@@ -766,6 +749,12 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	}
 	for _, option := range options {
 		if option.ID != "model" {
+			if translatedThoughtOption.ID != "" && option.ID == translatedThoughtOption.ID {
+				if offered, known := c.configOptionOffers(option.ID, option.Value); known && !offered {
+					return fmt.Errorf("%w: ACP session option %q does not offer %q",
+						ports.ErrChatConfigOptionInvalid, option.ID, option.Value)
+				}
+			}
 			if err := applyOption(option); err != nil {
 				return err
 			}
@@ -777,6 +766,60 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 		c.mu.Unlock()
 	}
 	return nil
+}
+
+// translateAgyTurnOptions splits combined <model>-<effort> IDs (used when
+// switching agents or configuring a role from the Agy CLI model catalog) into
+// the separate model and thought-level ACP config options exposed by `agy acp`.
+// Native hyphenated IDs directly offered by the model option (such as
+// gpt-oss-120b-medium) stay intact, and effort availability is checked after
+// applying the model because `agy acp` updates thought-level choices per model.
+func (c *conversation) translateAgyTurnOptions(
+	options []SessionOption,
+	configOptions []ports.ChatConfigOption,
+) ([]SessionOption, SessionOption, error) {
+	thoughtOptionID := findThoughtLevelOptionID(configOptions)
+	var translatedThought SessionOption
+	for i := range options {
+		if options[i].ID != "model" || options[i].Value == "" {
+			continue
+		}
+		offered, known := c.configOptionOffers("model", options[i].Value)
+		if !known {
+			continue
+		}
+		if !offered && thoughtOptionID != "" {
+			for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
+				candidate, ok := strings.CutSuffix(options[i].Value, "-"+level)
+				if !ok || candidate == "" {
+					continue
+				}
+				if baseOffered, _ := c.configOptionOffers("model", candidate); baseOffered {
+					options[i].Value = candidate
+					translatedThought = SessionOption{ID: thoughtOptionID, Value: level}
+					if !slices.ContainsFunc(options, func(opt SessionOption) bool { return opt.ID == thoughtOptionID }) {
+						options = append(options, translatedThought)
+					}
+					break
+				}
+			}
+		}
+		if offered, known := c.configOptionOffers("model", options[i].Value); known && !offered {
+			return nil, SessionOption{}, fmt.Errorf("%w: ACP session model does not offer %q",
+				ports.ErrChatConfigOptionInvalid, options[i].Value)
+		}
+	}
+	return options, translatedThought, nil
+}
+
+func findThoughtLevelOptionID(options []ports.ChatConfigOption) string {
+	for _, option := range options {
+		if option.Type == ports.ChatConfigOptionSelect &&
+			(option.Category == "thought_level" || option.ID == "thought_level" || option.ID == "thinking_level") {
+			return option.ID
+		}
+	}
+	return ""
 }
 
 // applySessionOptions sets config options that are fixed for the whole session
@@ -880,11 +923,7 @@ func (c *conversation) StartDeferredTurn(providerTurnID string) error {
 	c.resetPromptSteeringLocked()
 	c.outstanding = map[int]bool{0: true}
 	sessionID := c.sessionID
-	c.messages = make(map[string]string)
-	c.steerSegment = 0
-	c.thoughts = make(map[string]string)
-	c.nestedMessages = make(map[string]nestedMessageState)
-	c.tools = make(map[string]*toolState)
+	c.resetTurnItemsLocked()
 	c.turnDiffs = nil
 	c.turnDiffTurnID = ""
 	c.providerFailure = nil
@@ -1181,11 +1220,7 @@ func (c *conversation) Compact(ctx context.Context) (ports.ChatCompactionResult,
 	c.settlingTurn = ""
 	turnCtx, cancel := context.WithCancel(context.Background())
 	c.turnCancel = cancel
-	c.messages = make(map[string]string)
-	c.steerSegment = 0
-	c.thoughts = make(map[string]string)
-	c.nestedMessages = make(map[string]nestedMessageState)
-	c.tools = make(map[string]*toolState)
+	c.resetTurnItemsLocked()
 	c.turnDiffs = nil
 	c.turnDiffTurnID = ""
 	c.providerFailure = nil
@@ -1601,10 +1636,70 @@ func (c *conversation) emit(event ports.ChatEvent) {
 	}
 }
 
+func (c *conversation) resetTurnItemsLocked() {
+	c.messages = make(map[string]string)
+	c.thoughts = make(map[string]string)
+	c.settledItems = make(map[string]bool)
+	c.messageSegment = 0
+	c.openMessageID = ""
+	c.thoughtSegment = 0
+	c.openThoughtID = ""
+	c.nestedMessages = make(map[string]nestedMessageState)
+	c.tools = make(map[string]*toolState)
+}
+
+func (c *conversation) advanceIDLessSegmentsLocked() {
+	if c.openMessageID != "" {
+		c.messageSegment++
+		c.openMessageID = ""
+	}
+	if c.openThoughtID != "" {
+		c.thoughtSegment++
+		c.openThoughtID = ""
+	}
+}
+
+func (c *conversation) closeIDLessMessageLocked() (string, string) {
+	if c.openMessageID == "" {
+		return "", ""
+	}
+	id := c.openMessageID
+	text := c.messages[id]
+	if c.settledItems == nil {
+		c.settledItems = make(map[string]bool)
+	}
+	c.settledItems[id] = true
+	c.openMessageID = ""
+	c.messageSegment++
+	return id, text
+}
+
+func (c *conversation) closeIDLessThoughtLocked() (string, string) {
+	if c.openThoughtID == "" {
+		return "", ""
+	}
+	id := c.openThoughtID
+	text := c.thoughts[id]
+	if c.settledItems == nil {
+		c.settledItems = make(map[string]bool)
+	}
+	c.settledItems[id] = true
+	c.openThoughtID = ""
+	c.thoughtSegment++
+	return id, text
+}
+
+func (c *conversation) closeIDLessSegmentsLocked() (string, string, string, string) {
+	msgID, msgText := c.closeIDLessMessageLocked()
+	thoughtID, thoughtText := c.closeIDLessThoughtLocked()
+	return msgID, msgText, thoughtID, thoughtText
+}
+
 func (c *conversation) settleOpenItems(turnID string, turnState ...domain.TurnState) {
 	c.mu.Lock()
 	messages := c.messages
 	thoughts := c.thoughts
+	settledItems := c.settledItems
 	nestedMessages := c.nestedMessages
 	tools := c.tools
 	c.mu.Unlock()
@@ -1615,11 +1710,17 @@ func (c *conversation) settleOpenItems(turnID string, turnState ...domain.TurnSt
 	}
 	messageIDs := sortedKeys(messages)
 	for _, id := range messageIDs {
+		if settledItems[id] {
+			continue
+		}
 		text := messages[id]
 		c.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: turnID, ProviderItemID: id, Text: text})
 	}
 	thoughtIDs := sortedKeys(thoughts)
 	for _, id := range thoughtIDs {
+		if settledItems[id] {
+			continue
+		}
 		text := thoughts[id]
 		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
 			ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,
