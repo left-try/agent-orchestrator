@@ -6,7 +6,7 @@
  * kept in one client would look correct in Settings and disagree with the others.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
@@ -104,6 +104,13 @@ export interface Settings {
 
 const settingsReadTimeoutMs = 10_000;
 
+// Settings gate the cloud sign-in UI, so this query must recover from a
+// transient startup failure. The daemon can still be booting on first fetch
+// ("AO daemon is starting"); without a refetch the whole cloud offering stays
+// hidden until a manual reload. Poll like the workspace query so it self-heals
+// once the daemon is ready.
+const settingsRefetchInterval = 15_000;
+
 function mapSettingsResponse(data?: Partial<components["schemas"]["SettingsResponse"]>): Settings {
 	return {
 		defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
@@ -127,23 +134,13 @@ function mapSettingsResponse(data?: Partial<components["schemas"]["SettingsRespo
 	};
 }
 
-export function useSettings(hostId?: string, enabled = true) {
-	const query = useQuery({
+function settingsQueryOptions(hostId?: string) {
+	return {
 		queryKey: hostId ? ["settings", hostId] : settingsQueryKey,
-		enabled,
-		// Settings gate the cloud sign-in UI, so this query must recover from a
-		// transient startup failure. The daemon can still be booting on first
-		// fetch ("AO daemon is starting"); without a refetch the whole cloud
-		// offering stays hidden until a manual reload. Poll like the workspace
-		// query so it self-heals once the daemon is ready.
-		refetchInterval: 15_000,
 		retry: 5,
-		queryFn: async ({ signal }): Promise<Settings> => {
-			// The read is one SQLite row, but the renderer shares six connections
-			// to the daemon with its event streams and slow probes, so a read can
-			// sit queued behind them. Bound it: a read that never completes would
-			// otherwise hold the query in loading, with no retry or refetch, until
-			// the app restarts.
+		queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Settings> => {
+			// Bound this SQLite read so a stalled daemon request cannot keep the
+			// settings surface loading until the app restarts.
 			const client = hostId ? clientForHost(hostId) : apiClient;
 			if (typeof client?.GET !== "function") {
 				return mapSettingsResponse(undefined);
@@ -155,6 +152,26 @@ export function useSettings(hostId?: string, enabled = true) {
 			if (error) throw error;
 			return mapSettingsResponse(data);
 		},
+	};
+}
+
+export function useSettings(hostId?: string, enabled = true) {
+	// A function default would need the query's own types; treat it as 0.
+	const clientStaleTime = useQueryClient().getDefaultOptions().queries?.staleTime;
+	const defaultStaleTime = typeof clientStaleTime === "function" ? 0 : clientStaleTime;
+	const query = useQuery({
+		...settingsQueryOptions(hostId),
+		enabled,
+		// The shell's shared poll updates local settings; remote hosts own an
+		// individual interval because they don't participate in that poll.
+		...(hostId
+			? { refetchInterval: settingsRefetchInterval }
+			: {
+					staleTime: enabled
+						? (settingsQuery: Query<Settings>) =>
+							settingsQuery.isStaleByTime(defaultStaleTime) ? 0 : Infinity
+						: Infinity,
+				}),
 	});
 
 	return {
@@ -162,6 +179,14 @@ export function useSettings(hostId?: string, enabled = true) {
 		isLoading: query.isLoading,
 		error: query.error ? apiErrorMessage(query.error) : undefined,
 	};
+}
+
+/**
+ * Drives the local settings poll from one place. Mounted once by the shell; it
+ * never re-renders its host (notifyOnChangeProps: []), it only keeps the timer.
+ */
+export function useSettingsPolling() {
+	useQuery({ ...settingsQueryOptions(), refetchInterval: settingsRefetchInterval, notifyOnChangeProps: [] });
 }
 
 export function useUpdateSessionInterface() {
