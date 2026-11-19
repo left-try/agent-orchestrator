@@ -1478,6 +1478,9 @@ func Run(buildVersion string) (retErr error) {
 				log.Warn("reviewer chat recovery deferred", "err", reconcileErr)
 			}
 			close(reviewerChatsRecovered)
+			if reconcileErr := reviewSvc.ReconcileMergedPRReviewers(ctx); reconcileErr != nil {
+				log.Warn("merged reviewer cleanup deferred", "err", reconcileErr)
+			}
 			if reconcileErr := sessMgr.ReconcileBackground(ctx); reconcileErr != nil {
 				log.Error("background session reconciliation on boot failed", "err", reconcileErr)
 			}
@@ -1499,9 +1502,6 @@ func Run(buildVersion string) (retErr error) {
 				case <-ticker.C:
 					if err := chatSvc.HibernateIdleReviewers(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle reviewer hibernation failed", "err", err)
-					}
-					if !settingsSvc.ChatHibernationEnabled() {
-						continue
 					}
 					if err := sessMgr.HibernateIdleChats(ctx); err != nil && ctx.Err() == nil {
 						log.Warn("idle Chat hibernation failed", "err", err)

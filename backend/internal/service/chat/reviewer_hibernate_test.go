@@ -55,7 +55,7 @@ func TestIdleReviewerHibernatesAndResumesSameConversation(t *testing.T) {
 	if slept, err := svc.HibernateIdleReviewer(ctx, owner.ID); err != nil || slept {
 		t.Fatalf("reviewer with running review hibernated: %v, %v", slept, err)
 	}
-	if _, err := st.CancelRunningReviewRunsBySession(ctx, testSession, "test complete"); err != nil {
+	if _, err := st.TransitionReviewRunsBySession(ctx, testSession, nil, domain.ActiveReviewRunStatuses, domain.ReviewRunCancelled, domain.ReviewRunPatch{CancelledBy: domain.ReviewCancelledByUser}); err != nil {
 		t.Fatal(err)
 	}
 	first.backgroundRunning = true

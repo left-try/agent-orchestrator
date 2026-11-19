@@ -11,7 +11,7 @@ import (
 )
 
 type reviewerRunningStore interface {
-	ListRunningReviewRunsBySession(context.Context, domain.SessionID) ([]domain.ReviewRun, error)
+	ListActiveReviewRunsBySession(context.Context, domain.SessionID) ([]domain.ReviewRun, error)
 }
 
 // HibernateIdleReviewers releases idle review providers without affecting worker chats.
@@ -60,7 +60,7 @@ func (s *Service) HibernateIdleReviewer(ctx context.Context, id string) (bool, e
 	if review.IsArchived || review.InterfaceMode != domain.ReviewerInterfaceChat || review.UpdatedAt.Add(IdleBeforeHibernate).After(s.now()) {
 		return false, nil
 	}
-	active, err := runs.ListRunningReviewRunsBySession(ctx, review.SessionID)
+	active, err := runs.ListActiveReviewRunsBySession(ctx, review.SessionID)
 	if err != nil {
 		return false, err
 	}
