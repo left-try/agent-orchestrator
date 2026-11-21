@@ -11,6 +11,7 @@ export const HOST_UNREACHABLE_CODES: ReadonlySet<string | undefined> = new Set([
 export type Ref = {
 	host: HostId;
 	id: string;
+	folder?: string;
 };
 
 export function isLocal(host: HostId): boolean {
@@ -20,7 +21,8 @@ export function isLocal(host: HostId): boolean {
 // A host id is a URL and an id may contain anything, so the key encodes both
 // halves rather than relying on a separator being absent from either.
 export function refKey(ref: Ref): string {
-	return `${encodeURIComponent(ref.host)}:${encodeURIComponent(ref.id)}`;
+	const base = `${encodeURIComponent(ref.host)}:${encodeURIComponent(ref.id)}`;
+	return ref.folder === undefined ? base : `${base}:${encodeURIComponent(ref.folder)}`;
 }
 
 /** Keep existing local UI state while isolating equal IDs on different hosts. */
@@ -31,8 +33,11 @@ export function sessionUiKey(id: string, host?: HostId): string {
 export function parseRefKey(key: string): Ref {
 	const separator = key.indexOf(":");
 	if (separator === -1) throw new Error(`malformed ref key: ${key}`);
+	const tail = key.slice(separator + 1);
+	const folderSeparator = tail.indexOf(":");
 	return {
 		host: decodeURIComponent(key.slice(0, separator)),
-		id: decodeURIComponent(key.slice(separator + 1)),
+		id: decodeURIComponent(folderSeparator === -1 ? tail : tail.slice(0, folderSeparator)),
+		...(folderSeparator === -1 ? {} : { folder: decodeURIComponent(tail.slice(folderSeparator + 1)) }),
 	};
 }

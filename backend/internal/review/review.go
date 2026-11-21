@@ -1914,11 +1914,11 @@ func (e *Engine) reconcileExitedReviewer(ctx stdctx.Context, review *domain.Revi
 	if alive {
 		return false, nil
 	}
+	now := e.clock()
 	for _, run := range runs {
 		if run.ReviewID != review.ID || run.Status != domain.ReviewRunRunning {
 			continue
 		}
-		now := e.clock()
 		if _, err := e.transitionRun(ctx, run, []domain.ReviewRunStatus{domain.ReviewRunRunning}, domain.ReviewRunFailed, domain.ReviewRunPatch{FailureReason: domain.ReviewFailureProcessExited, EndedAt: &now}); err != nil {
 			return false, err
 		}

@@ -61,9 +61,10 @@ import {
 import { flushSync } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
+import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
 import { reorderWorkspaceItems, sessionMatchesWorkspaceFolder, workspaceFolderRepoForSession } from "../lib/workspace-folder";
 import { readSidebarCustomOrder, writeSidebarCustomOrder } from "../lib/sidebar-custom-order";
-import { useKeptArtifacts } from "../hooks/useKeptArtifacts";
+import { applyOrder, pinnedFirst } from "../lib/sidebar-order";
 import {
 	hasConfiguredOrchestratorAgent,
 	newestActiveOrchestrator,
@@ -163,7 +164,6 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { applyOrder, pinnedFirst } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -2008,11 +2008,11 @@ const ProjectItem = memo(function ProjectItem({
 	const projectHeaderRef = useRef<HTMLDivElement>(null);
 	const projectSessionsRef = useRef<HTMLDivElement>(null);
 	const dashboardActive = activeProjectMatches && !selection.activeSessionId && !selection.activeFolder;
-	const orchestrator = newestActiveOrchestrator(workspace.sessions, "");
+	const dashboardOrchestrator = newestActiveOrchestrator(workspace.sessions, "");
 	const orchestratorActive =
 		activeProjectMatches &&
-		orchestrator !== undefined &&
-		selection.activeSessionId === orchestrator.id;
+		dashboardOrchestrator !== undefined &&
+		selection.activeSessionId === dashboardOrchestrator.id;
 
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
@@ -2160,6 +2160,7 @@ const ProjectItem = memo(function ProjectItem({
 	});
 	// The project's live orchestrator (if any) backs the hover Orchestrator
 	// button: navigate to it when present, otherwise spawn one first.
+	const orchestrator = newestActiveOrchestrator(workspace.sessions);
 	const canResumeOrchestrator = useCanResumeAgent(orchestrator, workspace.hostId);
 	const orchestratorReply = useOrchestratorReplyState({
 		projectId: workspace.id,
@@ -3064,7 +3065,6 @@ const PinnedSessionRow = memo(function PinnedSessionRow({
 // plain SessionRows instead: that list is ordered by pin time, not by hand.
 const SortableSessionRow = memo(function SortableSessionRow({
 	session,
-	repos = EMPTY_WORKSPACE_REPOS,
 	active,
 	consumeDragClick,
 	indented = true,
@@ -3102,7 +3102,6 @@ const SortableSessionRow = memo(function SortableSessionRow({
 	return (
 		<SessionRow
 			session={session}
-			repos={repos}
 			active={active}
 			cloud={cloud}
 			indented={indented}
@@ -3199,7 +3198,6 @@ function SessionReorderList({
 					<SessionRow
 						key={session.id}
 						session={session}
-						repos={repos}
 						active={activeSessionId === session.id}
 						cloud={cloudBadge && Boolean(session.cloud)}
 						indented={indented}
@@ -3265,7 +3263,6 @@ const SessionRow = memo(function SessionRow({
 	reorder,
 }: {
 	session: WorkspaceSession;
-	repos?: WorkspaceSummary["workspaceRepos"];
 	active: boolean;
 	hostLabel?: string;
 	/** Mark the row as a Cloud session, in a list (the Scratchpad) that mixes them with local ones. */

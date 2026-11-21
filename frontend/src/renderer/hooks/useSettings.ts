@@ -139,11 +139,8 @@ function settingsQueryOptions(hostId?: string) {
 		queryKey: hostId ? ["settings", hostId] : settingsQueryKey,
 		retry: 5,
 		queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Settings> => {
-			// The read is one SQLite row, but the renderer shares six connections
-			// to the daemon with its event streams and slow probes, so a read can
-			// sit queued behind them. Bound it: a read that never completes would
-			// otherwise hold the query in loading, with no retry or refetch, until
-			// the app restarts.
+			// Bound this SQLite read so a stalled daemon request cannot keep the
+			// settings surface loading until the app restarts.
 			const client = hostId ? clientForHost(hostId) : apiClient;
 			if (typeof client?.GET !== "function") {
 				return mapSettingsResponse(undefined);
@@ -165,18 +162,14 @@ export function useSettings(hostId?: string, enabled = true) {
 	const query = useQuery({
 		...settingsQueryOptions(hostId),
 		enabled,
-		// Each observer runs its own refetch-interval and stale timers, and every
-		// settings update re-arms all of them. The local query has hundreds of
-		// observers, so useSettingsPolling() owns the interval. A reader still
-		// refetches on mount once the data is older than the client's stale time,
-		// but its own stale time is only 0 or Infinity, and neither arms a timer. A
-		// disabled reader is never stale, so it stays at Infinity.
+		// The shell's shared poll updates local settings; remote hosts own an
+		// individual interval because they don't participate in that poll.
 		...(hostId
 			? { refetchInterval: settingsRefetchInterval }
 			: {
 					staleTime: enabled
 						? (settingsQuery: Query<Settings>) =>
-								settingsQuery.isStaleByTime(defaultStaleTime) ? 0 : Infinity
+							settingsQuery.isStaleByTime(defaultStaleTime) ? 0 : Infinity
 						: Infinity,
 				}),
 	});

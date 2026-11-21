@@ -378,6 +378,9 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 	for idx, group := range groups {
 		target := group.target
 		subBatch := group.batch
+		if idx == 0 {
+			subBatch.UndeliveredReports = batch.UndeliveredReports
+		}
 		idempotencyKey := subBatch.IdempotencyKey()
 		if len(groups) > 1 {
 			idempotencyKey = fmt.Sprintf("%s:%d:%s", idempotencyKey, idx, target.ID)
@@ -402,15 +405,14 @@ func (c *Coordinator) deliverProject(ctx context.Context, projectID domain.Proje
 					nextInterrupt = next
 				}
 			}
-			if !interrupted && !subBatch.hasState(domain.ReportNeedsInput) && len(groups) == 1 {
+			if !interrupted && !subBatch.hasState(domain.ReportNeedsInput) {
 				if c.isExpired(batch) {
 					return c.fail(ctx, batch, errors.New("repeated stuck report expired"))
 				}
+				// The claim is shared by every folder group. Defer it as a whole;
+				// already delivered groups are safe to retry through their stable keys.
 				_, deferErr := c.store.DeferReportBatch(ctx, batch.ProjectID, batch.Token, nextInterrupt, "repeated stuck report coalesced inside interrupt window")
 				return deferErr
-			}
-			if !interrupted && !subBatch.hasState(domain.ReportNeedsInput) {
-				continue
 			}
 		}
 		if err := c.delivery.Submit(ctx, target.ID, subBatch.Render(), idempotencyKey); err != nil {
@@ -611,15 +613,15 @@ func (c *Coordinator) PreparePiggyback(ctx context.Context, target domain.Sessio
 	if err != nil {
 		return PreparedBatch{}, c.release(ctx, batch, err)
 	}
-	for _, r := range batch.Reports {
-		folder, folderErr := c.sessionWorkspaceFolder(ctx, r.SessionID)
+	for _, report := range batch.Reports {
+		folder, folderErr := c.sessionWorkspaceFolder(ctx, report.SessionID)
 		if folderErr != nil {
 			return PreparedBatch{}, c.release(ctx, batch, folderErr)
 		}
 		resolved, found := resolveReportTargetOrchestrator(byFolder, folder)
 		if !found || resolved.ID != target {
-			// Batch includes a report routed to another folder/main orchestrator;
-			// release without error so the coordinator delivers each to its target.
+			// A piggyback can only go to one target. Let the folder-aware
+			// coordinator route a batch that spans orchestrators.
 			_, releaseErr := c.store.ReleaseReportBatch(ctx, batch.ProjectID, batch.Token, c.now().UTC(), "report batch spans multiple orchestrators")
 			return PreparedBatch{}, releaseErr
 		}

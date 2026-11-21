@@ -35,7 +35,9 @@ vi.mock("../../hooks/useAgentModelsQuery", () => ({
 				]
 				: agent === "cursor"
 					? ["claude-opus-4-8-high", "claude-opus-4-8-thinking-high"].map((id) => ({ id, label: id }))
-					: [],
+					: agent === "agy"
+						? [{ id: "gemini-4-argon-high", label: "Gemini 4 Argon High" }]
+						: [],
 			configuredProviders: agent === "codex" ? ["openai"] : [],
 		}),
 	}),
@@ -618,5 +620,23 @@ describe("AgentModelPicker", () => {
 		open(undefined, false, "claude-code", {}, false, false, undefined, two);
 		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
 		expect(screen.getByRole("menuitem", { name: /^Account.*me@work/ })).toBeInTheDocument();
+	});
+
+	it("offers Agy in the Chat agent switcher and lists its models when picked", async () => {
+		const user = userEvent.setup();
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const agy = await screen.findByRole("radio", { name: /agy/i });
+		await user.click(agy);
+		expect(onPendingChange).toHaveBeenCalledWith({ harness: "agy" });
+	});
+
+	it("searches Agy models and picks Agy with that model in Chat", async () => {
+		const user = userEvent.setup();
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.type(screen.getByPlaceholderText("Search agents and models"), "argon");
+		await user.click(await screen.findByRole("menuitemradio", { name: /Gemini 4 Argon.*agy/i }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "agy", model: "gemini-4-argon-high" }));
 	});
 });
