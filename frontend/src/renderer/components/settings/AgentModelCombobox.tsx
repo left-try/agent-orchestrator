@@ -249,7 +249,7 @@ export function AgentModelCombobox({
 	const customSearchValue = search.trim();
 	const showCustomSearchAction = allowDirectCustom && customSearchValue !== "" && rankedModels.length === 0;
 	// With no identified model, nothing is selected and the menu just lists models.
-	const currentLabel = (triggerLabel ?? selected?.label ?? explicitModel) || emptyLabel || t("settings.models.selectModel");
+	const currentLabel = (triggerLabel ?? (!explicitModel && defaultChoiceLabel ? defaultChoiceLabel : selected?.label) ?? explicitModel) || emptyLabel || t("settings.models.selectModel");
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const searchInputRef = useRef<HTMLInputElement>(null);
 	const effortTriggerRef = useRef<HTMLDivElement>(null);
@@ -263,7 +263,7 @@ export function AgentModelCombobox({
 			const next = rememberRecentModel(recentScope, modelID);
 			setSessionRecentModels((current) => ({ ...current, [recentScope]: next }));
 		}
-		onChange(modelID === defaultModel ? "" : modelID);
+		onChange(modelID === defaultModel && !defaultChoiceLabel ? "" : modelID);
 	};
 	const selectCatalogModel = (event: Event, item: IndexedModel) => {
 		const family = families?.find((entry) => entry.id === item.id);
@@ -374,7 +374,9 @@ export function AgentModelCombobox({
 										}
 									}}
 									placeholder={t(
-										hasMultipleProviders
+										allowDirectCustom && concreteModels.length === 0
+											? "settings.models.custom"
+											: hasMultipleProviders
 											? "settings.models.searchModelsOrProvidersPlaceholder"
 											: "settings.models.searchPlaceholder",
 									)}

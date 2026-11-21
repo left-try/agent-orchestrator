@@ -31,14 +31,14 @@ interface SubscriptionSummaryRow {
 	stale?: boolean;
 }
 
-function describeNonAccountAgent(agent: AgentReadinessSnapshot, t: ReturnType<typeof useTranslation>["t"]): string {
-	if (!agent.installed) {
+function describeNonAccountAgent(agent: AgentReadinessSnapshot, t: (key: string, fallback: string) => string): string {
+	if (agent.installation.state === "not_installed") {
 		return t("sidebar.agentStatusNotInstalled", "Not installed");
 	}
-	if (agent.authentication?.status === "authenticated") {
+	if (agent.authentication.state === "authorized" || agent.authentication.state === "configured") {
 		return t("sidebar.agentLimitsNotReported", "Signed in · limits not reported");
 	}
-	if (agent.authentication?.status === "unauthenticated") {
+	if (agent.authentication.state === "unauthorized") {
 		return t("sidebar.agentStatusSignIn", "Sign in required");
 	}
 	return t("sidebar.agentLimitsNotReportedShort", "Limits not reported by provider");
@@ -117,8 +117,8 @@ export function SidebarSubscriptionAllowance({
 		})
 		.map((agent) => ({
 			id: `agent-${agent.id}`,
-			name: agent.name || agent.id,
-			detail: describeNonAccountAgent(agent, t),
+			name: agent.label || agent.id,
+			detail: describeNonAccountAgent(agent, t as (key: string, fallback: string) => string),
 		}));
 
 	const allRows: SubscriptionSummaryRow[] =

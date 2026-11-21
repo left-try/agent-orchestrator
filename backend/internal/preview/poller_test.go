@@ -21,7 +21,7 @@ type countingPreviewSessions struct {
 	calls chan struct{}
 }
 
-func (f *countingPreviewSessions) ListAllSessions(_ context.Context) ([]domain.SessionRecord, error) {
+func (f *countingPreviewSessions) ListPreviewSessions(_ context.Context) ([]domain.SessionRecord, error) {
 	f.calls <- struct{}{}
 	return nil, nil
 }
@@ -35,7 +35,7 @@ type previewSet struct {
 	url string
 }
 
-func (f *fakePreviewSessions) ListAllSessions(_ context.Context) ([]domain.SessionRecord, error) {
+func (f *fakePreviewSessions) ListPreviewSessions(_ context.Context) ([]domain.SessionRecord, error) {
 	return append([]domain.SessionRecord(nil), f.sessions...), nil
 }
 

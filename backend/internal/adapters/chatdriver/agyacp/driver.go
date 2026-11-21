@@ -62,7 +62,8 @@ func New(plugin Plugin, log *slog.Logger) ports.ChatDriver {
 
 func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Config {
 	return acpdriver.Config{
-		Harness: domain.HarnessAgy,
+		Harness:     domain.HarnessAgy,
+		HideCommand: hiddenCommands,
 		Capabilities: ports.ChatCapabilities{
 			ports.ChatCapabilityStreaming: true,
 			ports.ChatCapabilityTools:     true,
@@ -119,6 +120,7 @@ func buildConfig(plugin Plugin, resolve resolver, log *slog.Logger) acpdriver.Co
 		// raises remains with the user. AO never selects allow_always, which
 		// could outlive a switch to a stricter approval mode.
 		PermissionPolicy: permissionPolicy,
+		SteerPrompt:      &acpdriver.SteerPrompt{Supported: cliSteers},
 	}
 }
 

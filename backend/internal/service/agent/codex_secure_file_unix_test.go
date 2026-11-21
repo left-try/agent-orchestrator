@@ -317,6 +317,9 @@ func TestPrivateFileReadRejectsUnsafeModeHardLinkAndOwner(t *testing.T) {
 	if err := os.WriteFile(path, []byte("opaque"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := readOpaqueCredential(path); err == nil {
 		t.Fatal("read accepted a group/world-readable credential")
 	}

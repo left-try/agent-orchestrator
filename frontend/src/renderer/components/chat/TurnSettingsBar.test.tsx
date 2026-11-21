@@ -1004,7 +1004,7 @@ describe("ACP session config options", () => {
 		);
 
 		await user.click(screen.getByRole("button", { name: "Model and reasoning effort for the next turn" }));
-		await user.click(screen.getByRole("menuitem", { name: "Model" }));
+		await user.click(screen.getByRole("menuitem", { name: /^Model/ }));
 		await user.click(screen.getByRole("menuitemradio", { name: "Auto" }));
 
 		expect(onChange).toHaveBeenCalledWith({ model: undefined, reasoningEffort: undefined });

@@ -56,6 +56,8 @@ func (*fakeReviewService) CleanupMergedPR(context.Context, domain.SessionID, str
 }
 func (*fakeReviewService) ReconcileMergedPRReviewers(context.Context) error { return nil }
 
+func (*fakeReviewService) ReviewerObserver() ports.ReviewerObserver { return nil }
+
 func (f *fakeReviewService) runTrigger(
 	_ context.Context,
 	_ domain.SessionID,
