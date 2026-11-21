@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentAccount } from "../hooks/useAgentAccounts";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
+import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 import { SidebarSubscriptionAllowance } from "./SidebarSubscriptionAllowance";
@@ -60,6 +61,7 @@ describe("SidebarSubscriptionAllowance", () => {
 			data: [
 				{
 					id: "codex-device",
+					kind: "subscription",
 					provider: "codex",
 					default: true,
 					device: true,
@@ -80,6 +82,7 @@ describe("SidebarSubscriptionAllowance", () => {
 				},
 				{
 					id: "claude-device",
+					kind: "subscription",
 					provider: "claude",
 					default: true,
 					device: true,
@@ -97,25 +100,10 @@ describe("SidebarSubscriptionAllowance", () => {
 			error: null,
 			data: {
 				agents: [
-					{
-						id: "codex",
-						name: "Codex",
-						installed: true,
-						authentication: { status: "authenticated" },
-					},
-					{
-						id: "agy",
-						name: "Google Antigravity",
-						installed: true,
-						authentication: { status: "authenticated" },
-					},
-					{
-						id: "opencode",
-						name: "OpenCode",
-						installed: false,
-						authentication: { status: "unauthenticated" },
-					},
-				] as unknown as AgentReadiness["agents"],
+					agentReadiness("codex", "Codex"),
+					agentReadiness("agy", "Google Antigravity"),
+					agentReadiness("opencode", "OpenCode", { installation: "not_installed", authentication: "unauthorized" }),
+				],
 			},
 		};
 
@@ -146,14 +134,7 @@ describe("SidebarSubscriptionAllowance", () => {
 			isLoading: false,
 			error: null,
 			data: {
-				agents: [
-					{
-						id: "gemini",
-						name: "Gemini CLI",
-						installed: true,
-						authentication: { status: "unauthenticated" },
-					},
-				] as unknown as AgentReadiness["agents"],
+				agents: [agentReadiness("gemini", "Gemini CLI", { authentication: "unauthorized" })],
 			},
 		};
 		renderAllowance();

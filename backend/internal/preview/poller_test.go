@@ -15,18 +15,35 @@ import (
 type fakePreviewSessions struct {
 	sessions []domain.SessionRecord
 	sets     []previewSet
+	// listCancellable records, per listing, whether its context could be cancelled.
+	listCancellable []bool
 }
 
-type countingPreviewSessions struct {
+// A cancellable context makes the SQLite driver and database/sql start two
+// watcher goroutines per query; the 250 ms poll must not pay that.
+func TestPollerListsWithoutCancellableContext(t *testing.T) {
+	src := &fakePreviewSessions{}
+	p := NewPoller(src, src, "http://127.0.0.1:3001", PollerConfig{Logger: discardLogger()})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := p.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(src.listCancellable) != 1 || src.listCancellable[0] {
+		t.Fatalf("poll listed with a cancellable context: %v", src.listCancellable)
+	}
+}
+
+type intervalPreviewSessions struct {
 	calls chan struct{}
 }
 
-func (f *countingPreviewSessions) ListPreviewSessions(_ context.Context) ([]domain.SessionRecord, error) {
+func (f *intervalPreviewSessions) ListPreviewSessions(_ context.Context) ([]domain.SessionRecord, error) {
 	f.calls <- struct{}{}
 	return nil, nil
 }
 
-func (f *countingPreviewSessions) SetPreview(_ context.Context, _ domain.SessionID, _ string) (domain.Session, error) {
+func (f *intervalPreviewSessions) SetPreview(_ context.Context, _ domain.SessionID, _ string) (domain.Session, error) {
 	return domain.Session{}, nil
 }
 
@@ -35,7 +52,8 @@ type previewSet struct {
 	url string
 }
 
-func (f *fakePreviewSessions) ListPreviewSessions(_ context.Context) ([]domain.SessionRecord, error) {
+func (f *fakePreviewSessions) ListPreviewSessions(ctx context.Context) ([]domain.SessionRecord, error) {
+	f.listCancellable = append(f.listCancellable, ctx.Done() != nil)
 	return append([]domain.SessionRecord(nil), f.sessions...), nil
 }
 
@@ -65,7 +83,7 @@ func TestPollerDoesNotOpenUntargetedWorkerEntry(t *testing.T) {
 }
 
 func TestPollerUsesTwoSecondDefaultInterval(t *testing.T) {
-	source := &countingPreviewSessions{calls: make(chan struct{}, 2)}
+	source := &intervalPreviewSessions{calls: make(chan struct{}, 2)}
 	poller := NewPoller(source, source, "http://127.0.0.1:3001", PollerConfig{Logger: discardLogger()})
 	ctx, cancel := context.WithCancel(context.Background())
 	done := poller.Start(ctx)
