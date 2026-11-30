@@ -35,6 +35,14 @@ func (*hibernationSettingsStore) SetKanbanSettings(context.Context, domain.Kanba
 	return nil
 }
 
+func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
+	return nil
+}
+
+func (*hibernationSettingsStore) SetCommitAttribution(context.Context, bool, time.Time) error {
+	return nil
+}
+
 func TestChatHibernationGateResetsOnDaemonBoot(t *testing.T) {
 	ctx := context.Background()
 	store := &hibernationSettingsStore{}
@@ -235,82 +243,40 @@ func TestSessionRetentionDays(t *testing.T) {
 	}
 }
 
-type kanbanSettingsStore struct {
+type commitAttributionStore struct {
 	hibernationSettingsStore
-	kanban domain.KanbanSettings
+	enabled bool
+	err     error
 }
 
-func (s *kanbanSettingsStore) GetAppSettings(context.Context) (Snapshot, error) {
-	return Snapshot{Kanban: s.kanban}, nil
+func (s *commitAttributionStore) GetAppSettings(context.Context) (Snapshot, error) {
+	return Snapshot{CommitAttribution: s.enabled}, s.err
 }
 
-func (s *kanbanSettingsStore) SetKanbanSettings(_ context.Context, settings domain.KanbanSettings, _ time.Time) error {
-	s.kanban = settings
+func (s *commitAttributionStore) SetCommitAttribution(_ context.Context, enabled bool, _ time.Time) error {
+	s.enabled = enabled
 	return nil
 }
 
-func TestKanbanSettings(t *testing.T) {
+// The beta is off by default, read at every spawn, and an unreadable store
+// never turns it on.
+func TestCommitAttributionToggle(t *testing.T) {
 	ctx := context.Background()
-	store := &kanbanSettingsStore{}
+	store := &commitAttributionStore{}
 	svc := New(store, nil, Offering{}, nil)
-
-	got, err := svc.Get(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if svc.CommitAttributionEnabled(ctx) {
+		t.Fatal("commit attribution is on by default")
 	}
-	if !got.Kanban.MoveMergedToDone {
-		t.Fatal("default MoveMergedToDone should be true")
+	snapshot, err := svc.SetCommitAttribution(ctx, true)
+	if err != nil || !snapshot.CommitAttribution || !svc.CommitAttributionEnabled(ctx) {
+		t.Fatalf("after enabling: snapshot=%+v err=%v", snapshot, err)
 	}
-	for _, col := range got.Kanban.Columns {
-		if col.ID == string(domain.KanbanBacklog) && col.Enabled {
-			t.Fatal("default backlog column should be disabled")
-		}
+	store.err = errors.New("database is locked")
+	if svc.CommitAttributionEnabled(ctx) {
+		t.Fatal("unreadable store reported the beta on")
 	}
-
-	var apiErr *apierr.Error
-	_, err = svc.SetKanbanSettings(ctx, domain.KanbanSettings{
-		MoveMergedToDone: true,
-		Columns: []domain.KanbanColumnPreference{
-			{ID: "backlog", Enabled: false},
-		},
-	})
-	if !errors.As(err, &apiErr) || apiErr.Code != "KANBAN_SETTINGS_INVALID" {
-		// Because missing columns default to enabled, pass all disabled to trigger error.
-		_, err = svc.SetKanbanSettings(ctx, domain.KanbanSettings{
-			MoveMergedToDone: false,
-			Columns: []domain.KanbanColumnPreference{
-				{ID: "backlog", Enabled: false},
-				{ID: "building", Enabled: false},
-				{ID: "validating", Enabled: false},
-				{ID: "needs_review", Enabled: false},
-				{ID: "ready", Enabled: false},
-				{ID: "done", Enabled: false},
-			},
-		})
-	}
-	if !errors.As(err, &apiErr) || apiErr.Code != "KANBAN_SETTINGS_INVALID" {
-		t.Fatalf("all-disabled err = %v, want KANBAN_SETTINGS_INVALID", err)
-	}
-
-	custom := domain.KanbanSettings{
-		MoveMergedToDone: false,
-		Columns: []domain.KanbanColumnPreference{
-			{ID: "backlog", Enabled: true, Label: "Ideas"},
-			{ID: "building", Enabled: true},
-			{ID: "validating", Enabled: false},
-			{ID: "needs_review", Enabled: true},
-			{ID: "ready", Enabled: true},
-			{ID: "done", Enabled: false},
-		},
-	}
-	updated, err := svc.SetKanbanSettings(ctx, custom)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if updated.Kanban.MoveMergedToDone {
-		t.Fatal("expected MoveMergedToDone to be false after update")
-	}
-	if updated.Kanban.Columns[0].ID != "backlog" || !updated.Kanban.Columns[0].Enabled || updated.Kanban.Columns[0].Label != "Ideas" {
-		t.Fatalf("unexpected updated backlog column: %+v", updated.Kanban.Columns[0])
+	store.err = nil
+	if snapshot, err := svc.SetCommitAttribution(ctx, false); err != nil || snapshot.CommitAttribution || svc.CommitAttributionEnabled(ctx) {
+		t.Fatalf("after disabling: snapshot=%+v err=%v", snapshot, err)
 	}
 }

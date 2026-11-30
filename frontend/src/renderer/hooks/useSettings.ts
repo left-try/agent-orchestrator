@@ -95,6 +95,10 @@ export interface Settings {
 	versionRefresh?: boolean;
 	/** New chat sessions get tools to drive desktop apps through Cua Driver. */
 	computerUse?: boolean;
+	/** Orchestrator attribution beta: new sessions credit Orchestrator on commits and PRs. */
+	commitAttribution?: boolean;
+	/** Every agent gets the user's skills it does not load itself. */
+	skillSharing?: boolean;
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
@@ -150,7 +154,29 @@ function settingsQueryOptions(hostId?: string) {
 			});
 			const { data, error } = response ?? {};
 			if (error) throw error;
-			return mapSettingsResponse(data);
+			return {
+				defaultSessionMode: (data?.defaultSessionMode ?? "tui") as SessionMode,
+				harnessDefaults: data?.harnessDefaults ?? {},
+				chatHarnesses: data?.chatHarnesses ?? [],
+				client: data?.client ?? "",
+				// Offering gates fail closed for cloud and open for local, so a daemon
+				// that predates them behaves like a plain local install.
+				localEnabled: data?.localEnabled ?? true,
+				cloudEnabled: data?.cloudEnabled ?? false,
+				cloudControlPlaneUrl: data?.cloudControlPlaneUrl ?? "",
+				trackerIntakeEnabled: data?.trackerIntakeEnabled ?? false,
+				// A daemon that predates the setting never moves sessions.
+				versionRefresh: data?.versionRefresh ?? false,
+				// A daemon that predates the setting never adds the instruction.
+				computerUse: data?.computerUse ?? false,
+				// A daemon that predates the beta never adds attribution.
+				commitAttribution: data?.commitAttribution ?? false,
+				// Absent on a daemon that predates the setting, which hides the row.
+				skillSharing: data?.skillSharing,
+				// Absent on a daemon that predates retention, which keeps every session.
+				sessionRetentionDays: data?.sessionRetentionDays,
+				accountHandoff: data?.accountHandoff ?? false,
+			};
 		},
 	};
 }
@@ -283,6 +309,50 @@ export function useUpdateAccountHandoff() {
 			if (error) throw error;
 			return data;
 		},
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Switches the Orchestrator attribution beta. Applies to sessions started afterwards. */
+export function useUpdateCommitAttribution() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/commit-attribution", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon is the source of truth: refetch instead of assuming the write.
+		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
+	});
+
+	return {
+		update: (enabled: boolean) => mutation.mutate(enabled),
+		saving: mutation.isPending,
+		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
+	};
+}
+
+/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
+export function useUpdateSkillSharing() {
+	const queryClient = useQueryClient();
+	const mutation = useMutation({
+		mutationFn: async (enabled: boolean) => {
+			const { data, error } = await apiClient.PATCH("/api/v1/settings/skill-sharing", {
+				body: { enabled },
+			});
+			if (error) throw error;
+			return data;
+		},
+		// The daemon is the source of truth: refetch instead of assuming the write.
 		onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsQueryKey }),
 	});
 
