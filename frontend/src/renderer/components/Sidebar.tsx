@@ -1879,14 +1879,14 @@ const WorkspaceFolderBranch = memo(function WorkspaceFolderBranch({
 						folderBoardActive && "text-foreground",
 					)}
 				>
-					<span aria-hidden="true" className="relative z-[1] inline-flex size-4 shrink-0 items-center justify-center mr-0.5">
-						<ChevronRight className={cn("size-3 transition-transform duration-150", !collapsed && "rotate-90")} />
+					<span aria-hidden="true" className="relative z-[1] mr-1 inline-flex size-4 shrink-0 items-center justify-center">
+						{customIcon ? (
+							<CustomProjectIcon choice={customIcon} className="absolute size-3.5 transition-opacity duration-150 group-hover/folder-row:opacity-0 group-focus-within/folder-row:opacity-0" />
+						) : (
+							<Folder className="absolute size-3.5 text-muted-foreground transition-opacity duration-150 group-hover/folder-row:opacity-0 group-focus-within/folder-row:opacity-0" />
+						)}
+						<ChevronRight className={cn("absolute size-3 opacity-0 transition-[opacity,transform] duration-150 group-hover/folder-row:opacity-100 group-focus-within/folder-row:opacity-100", !collapsed && "rotate-90")} />
 					</span>
-					{customIcon ? (
-						<CustomProjectIcon choice={customIcon} className="relative z-[1] mr-1 size-3.5 shrink-0" />
-					) : (
-						<Folder className="relative z-[1] mr-1 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-					)}
 					<span className="relative z-[1] min-w-0 flex-1 whitespace-normal break-words" data-folder-name="">
 						{node.name}
 					</span>
