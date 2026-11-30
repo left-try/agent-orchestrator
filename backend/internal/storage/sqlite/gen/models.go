@@ -194,6 +194,7 @@ type AppSetting struct {
 	AccountHandoff       bool
 	LimitHistory         bool
 	CommitAttribution    bool
+	KanbanConfig         string
 	SkillSharing         bool
 }
 
@@ -873,6 +874,7 @@ type Session struct {
 	DisplayNameExplicit              bool
 	AcceptedDeliveryID               string
 	AcceptedDeliveryLaunchID         string
+	WorkspaceFolder                  string
 	RoleAgent                        string
 	MovedTo                          string
 	MoveConversationPlaced           int64

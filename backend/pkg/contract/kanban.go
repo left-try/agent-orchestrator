@@ -385,6 +385,7 @@ func DeriveKanbanPresentation(
 	// A terminal PR must not hide a live one still moving through either loop;
 	// merged/closed placements count only once nothing is live.
 	pool := liveKanbanPRs(prs)
+	terminalOnly := len(pool) == 0
 	if len(pool) == 0 {
 		// Prompted again after every PR landed: the session is building its
 		// next change, so it reads as building rather than done. Its merged

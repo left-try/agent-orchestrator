@@ -144,6 +144,10 @@ type sessionTerminator interface {
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
 }
 
+type mergedPRReviewerCleanup interface {
+	CleanupMergedPR(ctx context.Context, sessionID domain.SessionID, prURL string) error
+}
+
 // reviewThreadReader re-reads an observed PR's review threads from its
 // provider. The SCM observer implements it.
 type reviewThreadReader interface {
@@ -258,7 +262,8 @@ type Manager struct {
 	notifications notificationSink
 	// completionTerminator is late-bound because Session Manager itself depends
 	// on this lifecycle reducer. It is required before the SCM observer starts.
-	completionTerminator sessionTerminator
+	completionTerminator    sessionTerminator
+	mergedPRReviewerCleanup mergedPRReviewerCleanup
 	// reviewThreads is late-bound because the SCM observer itself depends on
 	// this lifecycle reducer. Nil relays review feedback from the stored threads.
 	reviewThreads reviewThreadReader
@@ -351,6 +356,13 @@ func (m *Manager) SetCompletionTerminator(terminator sessionTerminator) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.completionTerminator = terminator
+}
+
+// SetMergedPRReviewerCleanup wires reviewer process cleanup after a PR merges.
+func (m *Manager) SetMergedPRReviewerCleanup(cleanup mergedPRReviewerCleanup) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.mergedPRReviewerCleanup = cleanup
 }
 
 // SetReviewThreadReader wires the provider read that re-checks review threads

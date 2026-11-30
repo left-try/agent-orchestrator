@@ -794,6 +794,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		}
 		c.mu.Lock()
 		isCompacting := c.compactingTurnID != "" && c.compactingTurnID == turnID
+		segment := c.steerSegment
 		c.mu.Unlock()
 		if isCompacting {
 			if delta := contentText(update.AgentMessageChunk.Content); delta != "" {
@@ -809,7 +810,8 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 			// message. A cycle takes no steers.
 			segment = 0
 		}
-		id := c.providerItemID(segmentedMessageID(update.AgentMessageChunk.MessageId, "assistant", itemTurn, segment))
+		rawID, idless := segmentedMessageID(update.AgentMessageChunk.MessageId, "assistant", itemTurn, segment)
+		id := c.providerItemID(rawID)
 		if delta := contentText(update.AgentMessageChunk.Content); delta != "" {
 			if parentID != "" {
 				existed, late := c.appendItemText(cycle, itemNested, id, parentID, delta)
@@ -824,6 +826,13 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 					ProviderItemID: id, Delta: delta})
 				break
 			}
+			c.mu.Lock()
+			closedThoughtID, closedThoughtText := c.closeIDLessThoughtLocked()
+			if idless {
+				c.openMessageID = id
+			}
+			c.mu.Unlock()
+			c.emitClosedSegments(turnID, "", "", closedThoughtID, closedThoughtText, emit)
 			_, late := c.appendItemText(cycle, itemMessage, id, "", delta)
 			defer c.emitSettledCycle(late)
 			emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: turnID, ProviderItemID: id, Delta: delta})
@@ -831,6 +840,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 	case update.AgentThoughtChunk != nil:
 		c.mu.Lock()
 		isCompacting := c.compactingTurnID != "" && c.compactingTurnID == turnID
+		segment := c.steerSegment
 		c.mu.Unlock()
 		if isCompacting {
 			break
@@ -838,8 +848,16 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		if cycle != nil {
 			segment = 0
 		}
-		id := c.providerItemID(segmentedMessageID(update.AgentThoughtChunk.MessageId, "thought", itemTurn, segment))
+		rawID, idless := segmentedMessageID(update.AgentThoughtChunk.MessageId, "thought", itemTurn, segment)
+		id := c.providerItemID(rawID)
 		if delta := contentText(update.AgentThoughtChunk.Content); delta != "" {
+			c.mu.Lock()
+			closedMsgID, closedMsgText := c.closeIDLessMessageLocked()
+			if idless {
+				c.openThoughtID = id
+			}
+			c.mu.Unlock()
+			c.emitClosedSegments(turnID, closedMsgID, closedMsgText, "", "", emit)
 			existed, late := c.appendItemText(cycle, itemThought, id, "", delta)
 			defer c.emitSettledCycle(late)
 			if !existed {
@@ -861,6 +879,7 @@ func (c *conversation) processUpdate(params acpsdk.SessionNotification) error {
 		c.tools[tool.id] = tool
 		closedMsgID, closedMsgText, closedThoughtID, closedThoughtText := c.closeIDLessSegmentsLocked()
 		c.mu.Unlock()
+		c.emitClosedSegments(turnID, closedMsgID, closedMsgText, closedThoughtID, closedThoughtText, emit)
 		c.observeBackgroundTool(tool)
 		emit(c.toolEvent(turnID, tool, toolTerminal(tool.status)))
 		c.emitDiffs(turnID, tool.id, tool.content, emit)

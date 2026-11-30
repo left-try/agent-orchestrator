@@ -420,6 +420,65 @@ func (c *conversation) providerItemID(id string) string {
 	return "acp:" + lengthPrefixedTuple(c.providerScopeID, id)
 }
 
+func (c *conversation) resetTurnItemsLocked() {
+	c.messages = make(map[string]string)
+	c.thoughts = make(map[string]string)
+	c.settledItems = make(map[string]bool)
+	c.messageSegment = 0
+	c.openMessageID = ""
+	c.thoughtSegment = 0
+	c.openThoughtID = ""
+	c.nestedMessages = make(map[string]nestedMessageState)
+	c.tools = make(map[string]*toolState)
+}
+
+func (c *conversation) advanceIDLessSegmentsLocked() {
+	if c.openMessageID != "" {
+		c.messageSegment++
+		c.openMessageID = ""
+	}
+	if c.openThoughtID != "" {
+		c.thoughtSegment++
+		c.openThoughtID = ""
+	}
+}
+
+func (c *conversation) closeIDLessMessageLocked() (string, string) {
+	if c.openMessageID == "" {
+		return "", ""
+	}
+	id := c.openMessageID
+	text := c.messages[id]
+	if c.settledItems == nil {
+		c.settledItems = make(map[string]bool)
+	}
+	c.settledItems[id] = true
+	c.openMessageID = ""
+	c.messageSegment++
+	return id, text
+}
+
+func (c *conversation) closeIDLessThoughtLocked() (string, string) {
+	if c.openThoughtID == "" {
+		return "", ""
+	}
+	id := c.openThoughtID
+	text := c.thoughts[id]
+	if c.settledItems == nil {
+		c.settledItems = make(map[string]bool)
+	}
+	c.settledItems[id] = true
+	c.openThoughtID = ""
+	c.thoughtSegment++
+	return id, text
+}
+
+func (c *conversation) closeIDLessSegmentsLocked() (string, string, string, string) {
+	msgID, msgText := c.closeIDLessMessageLocked()
+	thoughtID, thoughtText := c.closeIDLessThoughtLocked()
+	return msgID, msgText, thoughtID, thoughtText
+}
+
 // lengthPrefixedTuple encodes opaque strings injectively. ACP identifiers are
 // allowed to contain delimiters (including NUL), and AO provider scopes contain
 // colons, so delimiter-joining cannot safely define a durable identity.
@@ -2426,6 +2485,7 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	c.mu.Lock()
 	messages := maps.Clone(c.messages)
 	thoughts := maps.Clone(c.thoughts)
+	settledItems := maps.Clone(c.settledItems)
 	nestedMessages := maps.Clone(c.nestedMessages)
 	liveTools := c.tools
 	tools := make(map[string]toolState, len(liveTools))

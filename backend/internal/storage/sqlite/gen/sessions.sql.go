@@ -709,7 +709,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -1651,22 +1651,23 @@ UPDATE sessions SET
     activity_state = ?7,
     activity_last_at = ?8,
     is_terminated = 0,
-    session_mode = ?9,
-    model = ?10,
-    effort = ?11,
-    session_permissions = ?12,
-    requested_output = ?13,
-    created_at = ?14,
-    updated_at = ?15,
-    auto_inject_review = ?16,
-    auto_inject_ci = ?17,
-    terminate_on_pr_merge = ?18,
-    provision_state = ?19,
+    workspace_folder = ?9,
+    session_mode = ?10,
+    model = ?11,
+    effort = ?12,
+    session_permissions = ?13,
+    requested_output = ?14,
+    created_at = ?15,
+    updated_at = ?16,
+    auto_inject_review = ?17,
+    auto_inject_ci = ?18,
+    terminate_on_pr_merge = ?19,
+    provision_state = ?20,
     provision_error = '',
-    client_request_id = ?20,
-    client_request_hash = ?21,
+    client_request_id = ?21,
+    client_request_hash = ?22,
     is_task_preparation = 0
-WHERE id = ?22 AND is_task_preparation = 1
+WHERE id = ?23 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {

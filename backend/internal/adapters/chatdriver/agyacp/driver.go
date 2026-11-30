@@ -203,7 +203,7 @@ func sessionModeForAgent(init acpsdk.InitializeResponse) func(ports.PermissionMo
 		case ports.PermissionModeAcceptEdits:
 			return cliModeAcceptEdits
 		case ports.PermissionModeAuto:
-			return cliModeAuto
+			return modeAutoEdit
 		case ports.PermissionModeBypassPermissions:
 			return cliModeAcceptEdits
 		default:
