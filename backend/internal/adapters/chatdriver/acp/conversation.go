@@ -89,6 +89,9 @@ type toolState struct {
 	rawOutput      any
 	meta           map[string]any
 	terminalOutput string
+	// parentID is the native id of the subagent launch this tool ran under,
+	// for a provider that names it outside the tool's own metadata.
+	parentID string
 }
 
 type nestedMessageState struct {
@@ -118,6 +121,7 @@ type conversation struct {
 	mu                sync.Mutex
 	sessionID         string
 	reportedSessionID string
+	reportedServers   map[string]string
 	capabilities      ports.ChatCapabilities
 	prepared          *preparedTurn
 	activeTurn        string
@@ -137,6 +141,8 @@ type conversation struct {
 	configOptions     []ports.ChatConfigOption
 	skills            []ports.ChatSkill
 	skillsKnown       bool
+	// subagents follows OpenCode 2's child sessions; see opencode_subagents.go.
+	subagents *openCodeSubagents
 	// compactAdvertised is whether the agent's own list, before HideCommand,
 	// named compact; start derives compaction from it, not from the shown skills.
 	compactAdvertised bool
@@ -187,14 +193,14 @@ type conversation struct {
 	// streams without a message id after one goes to a new message, so it
 	// renders after the steer instead of growing the reply above it.
 	steerSegment int
-	// messageSegment and thoughtSegment split ID-less prose across tool calls,
-	// plans, thought/message transitions, and steers so interleaved output stays
-	// ordered in the timeline instead of concatenating into a single item.
-	messageSegment int
-	openMessageID  string
-	thoughtSegment int
-	openThoughtID  string
-	settledItems   map[string]bool
+	// messageSegment and thoughtSegment count unnamed assistant messages and
+	// thoughts sealed mid-turn by an intervening tool call or other item, so
+	// subsequent id-less chunks start a new timeline entry instead of appending
+	// to an earlier message above the tool calls.
+	messageSegment     int
+	thoughtSegment     int
+	openUnnamedMessage string
+	openUnnamedThought string
 	// turnCtx is the running turn's context. A SteerPrompt steer runs its prompt
 	// under it, so cancelling the turn reaches every prompt in it.
 	turnCtx context.Context
@@ -418,65 +424,6 @@ func (c *conversation) providerItemID(id string) string {
 		return id
 	}
 	return "acp:" + lengthPrefixedTuple(c.providerScopeID, id)
-}
-
-func (c *conversation) resetTurnItemsLocked() {
-	c.messages = make(map[string]string)
-	c.thoughts = make(map[string]string)
-	c.settledItems = make(map[string]bool)
-	c.messageSegment = 0
-	c.openMessageID = ""
-	c.thoughtSegment = 0
-	c.openThoughtID = ""
-	c.nestedMessages = make(map[string]nestedMessageState)
-	c.tools = make(map[string]*toolState)
-}
-
-func (c *conversation) advanceIDLessSegmentsLocked() {
-	if c.openMessageID != "" {
-		c.messageSegment++
-		c.openMessageID = ""
-	}
-	if c.openThoughtID != "" {
-		c.thoughtSegment++
-		c.openThoughtID = ""
-	}
-}
-
-func (c *conversation) closeIDLessMessageLocked() (string, string) {
-	if c.openMessageID == "" {
-		return "", ""
-	}
-	id := c.openMessageID
-	text := c.messages[id]
-	if c.settledItems == nil {
-		c.settledItems = make(map[string]bool)
-	}
-	c.settledItems[id] = true
-	c.openMessageID = ""
-	c.messageSegment++
-	return id, text
-}
-
-func (c *conversation) closeIDLessThoughtLocked() (string, string) {
-	if c.openThoughtID == "" {
-		return "", ""
-	}
-	id := c.openThoughtID
-	text := c.thoughts[id]
-	if c.settledItems == nil {
-		c.settledItems = make(map[string]bool)
-	}
-	c.settledItems[id] = true
-	c.openThoughtID = ""
-	c.thoughtSegment++
-	return id, text
-}
-
-func (c *conversation) closeIDLessSegmentsLocked() (string, string, string, string) {
-	msgID, msgText := c.closeIDLessMessageLocked()
-	thoughtID, thoughtText := c.closeIDLessThoughtLocked()
-	return msgID, msgText, thoughtID, thoughtText
 }
 
 // lengthPrefixedTuple encodes opaque strings injectively. ACP identifiers are
@@ -952,14 +899,6 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	if optionsFor != nil {
 		options = optionsFor(settings)
 	}
-	var translatedThoughtOption SessionOption
-	if c.harness == domain.HarnessAgy && !legacyModel {
-		var err error
-		options, translatedThoughtOption, err = c.translateAgyTurnOptions(options, configOptions)
-		if err != nil {
-			return err
-		}
-	}
 	// A setting the session already has is skipped (some agents take seconds
 	// per change) unless session/set_model made the list stale, or a live
 	// reconnect named current values the provider never acknowledged.
@@ -1092,12 +1031,6 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	}
 	for _, option := range options {
 		if option.ID != "model" {
-			if translatedThoughtOption.ID != "" && option.ID == translatedThoughtOption.ID {
-				if offered, known := c.configOptionOffers(option.ID, option.Value); known && !offered {
-					return fmt.Errorf("%w: ACP session option %q does not offer %q",
-						ports.ErrChatConfigOptionInvalid, option.ID, option.Value)
-				}
-			}
 			if err := applyOption(option); err != nil {
 				return err
 			}
@@ -1112,60 +1045,6 @@ func (c *conversation) applyTurnSettings(ctx context.Context, settings ports.Cha
 	}
 	c.mu.Unlock()
 	return nil
-}
-
-// translateAgyTurnOptions splits combined <model>-<effort> IDs (used when
-// switching agents or configuring a role from the Agy CLI model catalog) into
-// the separate model and thought-level ACP config options exposed by `agy acp`.
-// Native hyphenated IDs directly offered by the model option (such as
-// gpt-oss-120b-medium) stay intact, and effort availability is checked after
-// applying the model because `agy acp` updates thought-level choices per model.
-func (c *conversation) translateAgyTurnOptions(
-	options []SessionOption,
-	configOptions []ports.ChatConfigOption,
-) ([]SessionOption, SessionOption, error) {
-	thoughtOptionID := findThoughtLevelOptionID(configOptions)
-	var translatedThought SessionOption
-	for i := range options {
-		if options[i].ID != "model" || options[i].Value == "" {
-			continue
-		}
-		offered, known := c.configOptionOffers("model", options[i].Value)
-		if !known {
-			continue
-		}
-		if !offered && thoughtOptionID != "" {
-			for _, level := range []string{"minimal", "low", "medium", "high", "xhigh"} {
-				candidate, ok := strings.CutSuffix(options[i].Value, "-"+level)
-				if !ok || candidate == "" {
-					continue
-				}
-				if baseOffered, _ := c.configOptionOffers("model", candidate); baseOffered {
-					options[i].Value = candidate
-					translatedThought = SessionOption{ID: thoughtOptionID, Value: level}
-					if !slices.ContainsFunc(options, func(opt SessionOption) bool { return opt.ID == thoughtOptionID }) {
-						options = append(options, translatedThought)
-					}
-					break
-				}
-			}
-		}
-		if offered, known := c.configOptionOffers("model", options[i].Value); known && !offered {
-			return nil, SessionOption{}, fmt.Errorf("%w: ACP session model does not offer %q",
-				ports.ErrChatConfigOptionInvalid, options[i].Value)
-		}
-	}
-	return options, translatedThought, nil
-}
-
-func findThoughtLevelOptionID(options []ports.ChatConfigOption) string {
-	for _, option := range options {
-		if option.Type == ports.ChatConfigOptionSelect &&
-			(option.Category == "thought_level" || option.ID == "thought_level" || option.ID == "thinking_level") {
-			return option.ID
-		}
-	}
-	return ""
 }
 
 // applySessionOptions sets config options that are fixed for the whole session
@@ -1365,7 +1244,7 @@ func (c *conversation) finishPrompt(
 	interrupt := c.interrupt
 	isCompaction := c.compactingTurnID != "" && c.compactingTurnID == turnID
 	compactionFailure := c.compactionFailure
-	answered := len(c.messages) > 0 || len(c.tools) > 0
+	answered := len(c.messages) > 0 || c.messageSegment > 0 || len(c.tools) > 0
 	// "" when the turn started before this controller (a reattached durable
 	// turn): its model is unknown, and the current selection may not be it.
 	turnModel := ""
@@ -1397,7 +1276,7 @@ func (c *conversation) finishPrompt(
 			state = domain.TurnStateFailed
 			turnErr = c.markSessionLost(fmt.Errorf("ACP session/prompt: %w", err))
 			sessionLost = true
-		} else if interruptedLocally || errors.Is(err, context.Canceled) {
+		} else if interruptedLocally || errors.Is(err, context.Canceled) || isACPRequestCancelled(err) {
 			state = domain.TurnStateInterrupted
 		} else {
 			state = domain.TurnStateFailed
@@ -2479,13 +2358,14 @@ func (c *conversation) emit(event ports.ChatEvent) {
 // keepOpen names tools that outlive the turn (see keepToolsOutlivingTurn);
 // they stay running instead of failing with it.
 func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, turnState ...domain.TurnState) {
+	// Child work released by the turn's unnamed launches joins what it settles.
+	c.settleSubagentLaunches(turnID)
 	// Copy what is settled while holding the lock. A late session/update for the
 	// same turn can still write these maps and tool states (processUpdate) while
 	// the items below are emitted, so iterating the live ones raced.
 	c.mu.Lock()
 	messages := maps.Clone(c.messages)
 	thoughts := maps.Clone(c.thoughts)
-	settledItems := maps.Clone(c.settledItems)
 	nestedMessages := maps.Clone(c.nestedMessages)
 	liveTools := c.tools
 	tools := make(map[string]toolState, len(liveTools))
@@ -2500,17 +2380,11 @@ func (c *conversation) settleOpenItems(turnID string, keepOpen map[string]bool, 
 	}
 	messageIDs := sortedKeys(messages)
 	for _, id := range messageIDs {
-		if settledItems[id] {
-			continue
-		}
 		text := messages[id]
 		c.emit(ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: turnID, ProviderItemID: id, Text: text})
 	}
 	thoughtIDs := sortedKeys(thoughts)
 	for _, id := range thoughtIDs {
-		if settledItems[id] {
-			continue
-		}
 		text := thoughts[id]
 		c.emit(ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: turnID,
 			ProviderItemID: id, ActivityKind: domain.ActivityKindReasoning,

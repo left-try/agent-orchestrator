@@ -89,7 +89,6 @@ const NO_MODELS: AgentModelOption[] = [];
 type CreateTaskInput = {
 	clientRequestId?: string;
 	projectId: string;
-	workspaceFolder?: string;
 	brief: string;
 	branch?: string;
 	agent?: DelegateAgent;
@@ -211,7 +210,6 @@ export type TaskComposerProps = {
 };
 
 export type TaskLaunchOptions = {
-	workspaceFolder?: string;
 	interfaceMode?: "chat" | "tui";
 	approvalMode?: ApprovalMode;
 	/** Idempotency key; a retry with the same key cannot create a second session. */
@@ -450,7 +448,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 					body: {
 						clientRequestId: input.clientRequestId,
 						projectId: input.projectId,
-						...(input.workspaceFolder ? { workspaceFolder: input.workspaceFolder } : {}),
 						brief: input.brief,
 						...(input.branch ? { branch: input.branch } : {}),
 						agent: input.agent,
@@ -979,8 +976,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		(isConcreteModelID(projectModeForSelectedAgent) && !isCloudProject ? projectModeForSelectedAgent : "") ||
 		(catalogUsesModes && isConcreteModelID(lastUsedOption) ? lastUsedOption : "") ||
 		(catalogUsesModes ? catalogPick : "");
-	const useCodexDefaultModel = selectedAgent === "codex" && modelTouched && model === "";
-	const selectedModel = useCodexDefaultModel ? "" : model || (modelTouched ? (catalogUsesModes ? "" : catalogPick) : defaultModelForSelectedAgent);
+	const selectedModel = model || (modelTouched ? (catalogUsesModes ? "" : catalogPick) : defaultModelForSelectedAgent);
 	const selectedMode = mode || (modelTouched ? (catalogUsesModes ? catalogPick : "") : defaultModeForSelectedAgent);
 	const selectedModelOrMode = (selectedModel || selectedMode).trim();
 	const projectModelOrMode = projectModelForSelectedAgent || projectModeForSelectedAgent;
@@ -1102,7 +1098,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		setModel(pickModelVariant(cursorChoice.family, { ...cursorChoice.variant, ...want }).id);
 		setModelTouched(true);
 	};
-	const requestedEffort = useCodexDefaultModel
+	const requestedEffort = listsModelVariants(selectedAgent)
 		? undefined
 		: isCloudProject
 		? effectiveEffort || undefined
@@ -1278,7 +1274,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	};
 
 	// Rejects with the create error after recording it (and any fallback) here.
-	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files, workspaceFolder }: TaskLaunchOptions = {}): Promise<string> => {
+	const launch = async (brief: string, { interfaceMode, approvalMode: requestedApproval, clientRequestId, replay, attachments: files }: TaskLaunchOptions = {}): Promise<string> => {
 		if (!projectId || !canSubmit || isSubmitting) throw new Error(remoteLoadError ?? t("newTask.unableToStart"));
 
 		setIsSubmitting(true);
@@ -1306,7 +1302,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 			launchingPreparationRef.current = submittedPreparation;
 			const request: CreateTaskInput = {
 				projectId,
-				...(workspaceFolder ? { workspaceFolder } : {}),
 				brief,
 				...(branchOverride && !isCloudProject && !isStandalone ? { branch: branchOverride } : {}),
 				...(replay ? {
@@ -1500,7 +1495,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 			}
 			setModelTouched(true);
 		}
-		if (pick.effort) {
+		if (pick.effort && !listsModelVariants(harness)) {
 			setEffort(pick.effort);
 			setEffortTouched(true);
 		}
@@ -1532,7 +1527,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 	], [catalogModels, catalogUsesModes, isCloudProject, orchestratorModelHint?.id, orchestratorModelHint?.label, pinnedNote, t, unlistedProjectModel]);
 	const turnSettings: TurnSettings = {
 		model: (selectedModel || selectedMode) || undefined,
-		reasoningEffort: showEffort ? effectiveEffort || undefined : undefined,
+		reasoningEffort: showEffort && !listsModelVariants(selectedAgent) ? effectiveEffort || undefined : undefined,
 		// Display the inherited policy even when the daemon applies it at launch.
 		approvalMode: effectiveApproval,
 		...(requestedFast ? { fastMode: true } : {}),
@@ -1709,8 +1704,6 @@ export function useTaskLaunch({ projectId, hostId }: {
 			footer={cursorChoice?.family.hasThinkingChoice ? <ToggleRow label={t("agentSwitch.thinking")} checked={cursorChoice.variant.thinking} onChange={(thinking) => pickCursorVariant({ thinking })} /> : undefined} />,
 		renderModelControl: (control: TaskComposerModelControl) => <TaskModelPicker {...control}
 			hostId={hostId}
-			allowConfiguredDefault={selectedAgent === "codex" && !isCloudProject}
-			configuredDefaultLabel={selectedAgent === "codex" && !isCloudProject ? t("settings.models.autoRouteLabel") : undefined}
 			onRefresh={isCloudProject && !cloudCatalogAgent ? undefined : refreshSelectedModels}
 			allowNativeSelection={isCloudProject}
 			footer={cloudModelSource}

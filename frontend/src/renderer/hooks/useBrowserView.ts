@@ -17,8 +17,9 @@ import type {
 } from "../../shared/browser-annotations";
 import type { BrowserProfileViewState } from "../../shared/browser-profiles";
 import { aoBridge } from "../lib/bridge";
-import { useAutomaticBrowserStore } from "../stores/automatic-browser-store";
+import { isMacPlatform } from "../lib/platform";
 import { subscribeBrowserOverlaySync } from "../lib/browser-overlay-sync";
+import { INSPECTOR_SWEEP_END, INSPECTOR_SWEEP_START } from "../lib/inspector-width";
 
 export type { BrowserNavState };
 
@@ -273,14 +274,24 @@ function publishBrowserHole(viewId: string, rect: BrowserRect | null): void {
 // the `is-resizing-x` watcher below). Keep in sync with tokens.css.
 const RESIZE_HANDLE_RESERVE_PX = 6;
 
+// The inspector rail opens and closes by sweeping a clip across a panel that
+// never moves (SessionInspectorRail). A native page cannot be clipped, and
+// narrowing it would reflow it every frame, so it shows only while the rail's
+// gap is as wide as the panel: once the sweep lands, and not after a close starts.
+function inspectorRailSweeping(panel: HTMLElement): boolean {
+	if (panel.dataset.slot !== "inspector-container") return false;
+	const gap = panel.parentElement?.querySelector<HTMLElement>(':scope > [data-slot="inspector-gap"]');
+	if (!gap) return false;
+	return gap.getBoundingClientRect().width + 1 < panel.getBoundingClientRect().width;
+}
+
 // The native WebContentsView is a window-level overlay, so DOM `overflow:
 // hidden` never clips it — it paints wherever the slot's bounding box lands.
-// Keep the inspector's full viewport width while it slides beyond the right
-// window edge. The native window clips that edge without reflowing the page.
 function visibleSlotRect(node: HTMLElement): BrowserRect {
 	const rect = node.getBoundingClientRect();
 	let { left, top, right, bottom } = rect;
 	const panel = node.closest<HTMLElement>("[data-panel]");
+	if (panel && inspectorRailSweeping(panel)) return { x: left, y: top, width: 0, height: 0 };
 	if (panel) {
 		const bounds = panel.getBoundingClientRect();
 		left = Math.max(left, bounds.left + RESIZE_HANDLE_RESERVE_PX);
@@ -336,9 +347,6 @@ export function useBrowserView({
 	previewUrl,
 	previewRevision,
 }: UseBrowserViewOptions): BrowserViewModel {
-	const automaticBrowser = useAutomaticBrowserStore((state) => state.mode);
-	const automaticBrowserLoaded = useAutomaticBrowserStore((state) => state.loaded);
-	useEffect(() => { void useAutomaticBrowserStore.getState().load(); }, []);
 	const lifecycleRef = useRef({ sessionId, terminated });
 	lifecycleRef.current = { sessionId, terminated };
 	const transientClosedRef = useRef(false);
@@ -860,11 +868,11 @@ export function useBrowserView({
 		};
 	}, [hasNativeBrowser, scheduleSettleMeasure]);
 
-	// The inspector opens and closes as a CSS slide: the rail's gap animates its
-	// width and the panel its transform. The native page is not a DOM node, so it
-	// follows only through setBounds. Resize observers miss the transform, and on
-	// open they reached the page only ~110 ms into a 300 ms slide, so the page
-	// jumped in behind the panel. Track every frame of the slide instead.
+	// The inspector opens and closes as the rail's gap animates its width while
+	// a clip sweeps across the panel. The native page is not a DOM node, so it
+	// follows only through setBounds: it must hide the frame a close starts and
+	// show the frame an open lands (visibleSlotRect), which resize observers
+	// would see late. Track every frame of the sweep instead.
 	useEffect(() => {
 		if (!hasNativeBrowser) return;
 		const running = new Set<string>();
@@ -881,7 +889,10 @@ export function useBrowserView({
 			frame = null;
 			if (!activeRef.current) return;
 			measureAndSend();
-			if (running.size > 0 && performance.now() < deadline) frame = window.requestAnimationFrame(step);
+			// Past the backstop, forget motions whose end never came (a rail
+			// unmounted mid-sweep), so they cannot hold back later settles.
+			if (performance.now() >= deadline) running.clear();
+			if (running.size > 0) frame = window.requestAnimationFrame(step);
 		};
 		const onRun = (event: TransitionEvent) => {
 			if (!isInspectorSlide(event) || !activeRef.current) return;
@@ -890,9 +901,19 @@ export function useBrowserView({
 			deadline = performance.now() + 1_000;
 			if (frame === null) frame = window.requestAnimationFrame(step);
 		};
+		const onSweepStart = () => {
+			if (!activeRef.current) return;
+			running.add("sweep");
+			deadline = performance.now() + 1_000;
+			if (frame === null) frame = window.requestAnimationFrame(step);
+		};
+		const onSweepEnd = () => settle("sweep");
 		const onEnd = (event: TransitionEvent) => {
 			if (!isInspectorSlide(event)) return;
-			running.delete(`${(event.target as Element).getAttribute("data-slot")}:${event.propertyName}`);
+			settle(`${(event.target as Element).getAttribute("data-slot")}:${event.propertyName}`);
+		};
+		function settle(key: string) {
+			running.delete(key);
 			if (running.size > 0) return;
 			// The slide has landed: send the final rect now and drop the frame
 			// already queued for it.
@@ -901,14 +922,18 @@ export function useBrowserView({
 				frame = null;
 			}
 			if (activeRef.current) measureAndSend();
-		};
+		}
 		document.addEventListener("transitionrun", onRun);
 		document.addEventListener("transitionend", onEnd);
 		document.addEventListener("transitioncancel", onEnd);
+		document.addEventListener(INSPECTOR_SWEEP_START, onSweepStart);
+		document.addEventListener(INSPECTOR_SWEEP_END, onSweepEnd);
 		return () => {
 			document.removeEventListener("transitionrun", onRun);
 			document.removeEventListener("transitionend", onEnd);
 			document.removeEventListener("transitioncancel", onEnd);
+			document.removeEventListener(INSPECTOR_SWEEP_START, onSweepStart);
+			document.removeEventListener(INSPECTOR_SWEEP_END, onSweepEnd);
 			if (frame !== null) window.cancelAnimationFrame(frame);
 		};
 	}, [hasNativeBrowser, measureAndSend]);
@@ -963,6 +988,8 @@ export function useBrowserView({
 					accentForeground: styles.getPropertyValue("--primary-foreground").trim(),
 					destructive: styles.getPropertyValue("--destructive").trim(),
 				},
+				// The native dictation helper runs on macOS only.
+				dictation: isMacPlatform(),
 			});
 			setAnnotationModeState(enabled);
 		},
@@ -1318,7 +1345,7 @@ export function useBrowserView({
 		// During a session switch React still renders once with the prior
 		// viewId state, while the cleanup has already cleared viewIdRef. Do not
 		// consume the new session's preview revision against that stale view.
-		if (!automaticBrowserLoaded || !viewId || viewIdRef.current !== viewId || terminated) return;
+		if (!viewId || viewIdRef.current !== viewId || terminated) return;
 		const target = previewUrl?.trim() ?? "";
 		const source = origin ? `${origin.hostId}:${origin.sessionId}:${origin.proxyBase}` : "local";
 		const revision = typeof previewRevision === "number" ? previewRevision : null;
@@ -1333,20 +1360,18 @@ export function useBrowserView({
 		if (hasNativeBrowser) consumedPreviewTriggers.set(sessionId, consumed);
 		if (target) {
 			let cancelled = false;
-			const mode = automaticBrowser;
-			if (mode === "blocked") return undefined;
 			const resolved = origin
 				? aoBridge.remotes.previewUrl(origin.hostId, origin.sessionId, target)
 				: Promise.resolve(target);
 			void resolved.then((url) => {
-				return cancelled ? undefined : mode === "external" ? aoBridge.app.openExternal(url) : showPreview(url);
+				return cancelled ? undefined : showPreview(url);
 			}).catch((error) => console.warn("Unable to open browser preview", error));
 			return () => { cancelled = true; };
 		} else if ((revision !== null && revision > 0) || previous?.target) {
 			void clear();
 		}
 		return undefined;
-	}, [automaticBrowser, automaticBrowserLoaded, clear, hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUrl, sessionEnded, sessionId, showPreview, terminated, viewId]);
+	}, [clear, hasNativeBrowser, origin?.hostId, origin?.sessionId, origin?.proxyBase, previewRevision, previewUrl, sessionEnded, sessionId, showPreview, terminated, viewId]);
 
 	const destroy = useCallback(() => {
 		const id = viewIdRef.current;
