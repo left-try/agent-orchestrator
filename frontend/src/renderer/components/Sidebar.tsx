@@ -28,7 +28,6 @@ import {
 	LoaderCircle,
 	LayoutGrid,
 	Package,
-	Gauge,
 	LogIn,
 	LogOut,
 	MoreVertical,
@@ -157,6 +156,7 @@ import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererException } from "../lib/telemetry";
 import { AwakeMenuItem, awakeNeedsAttention, useFooterStayAwake } from "./AwakeControl";
 import { FOOTER_RAIL_BUTTON_CLASS, SidebarUpdateRail, SidebarUpdateRow } from "./SidebarUpdate";
+import { SidebarSubscriptionAllowance } from "./SidebarSubscriptionAllowance";
 import { SettingsSaveStatus, useSettingsPage } from "./SettingsDialog";
 import { useUiStore } from "../stores/ui-store";
 import { newDesktopUiEnabled } from "../lib/new-desktop-ui";
@@ -1470,7 +1470,6 @@ export const Sidebar = memo(function Sidebar({
 							onConnectMobile={() => selection.goConnectMobile()}
 							onOpenSettings={() => selection.goGlobalSettings()}
 							onOpenUsage={selection.goUsage}
-							usageActive={selection.isUsage}
 							tabIndex={isCollapsed ? -1 : 0}
 						/>
 					)}
@@ -1492,25 +1491,11 @@ export const Sidebar = memo(function Sidebar({
 						/>
 						<CloudSignInRailButton tabIndex={isCollapsed ? 0 : -1} />
 						<CloudAccountRailButton tabIndex={isCollapsed ? 0 : -1} />
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<Pressable
-									data-telemetry-id="sidebar.usage"
-									aria-current={selection.isUsage ? "page" : undefined}
-									aria-label={t("usage.title")}
-									className={FOOTER_RAIL_BUTTON_CLASS}
-									onClick={selection.goUsage}
-									tabIndex={isCollapsed ? 0 : -1}
-									type="button"
-								>
-									<NavRowHighlight active={selection.isUsage} />
-									<span className="relative z-[1] grid place-items-center [&_svg]:size-icon-base">
-										<Gauge aria-hidden="true" />
-									</span>
-								</Pressable>
-							</TooltipTrigger>
-							<TooltipContent side="right">{t("usage.title")}</TooltipContent>
-						</Tooltip>
+						<SidebarSubscriptionAllowance
+							className={FOOTER_RAIL_BUTTON_CLASS}
+							onOpenUsage={selection.goUsage}
+							tabIndex={isCollapsed ? 0 : -1}
+						/>
 						<Tooltip>
 							<TooltipTrigger asChild>
 								<Pressable
@@ -3382,13 +3367,11 @@ function FooterAccountRow({
 	onOpenSettings,
 	onOpenUsage,
 	tabIndex,
-	usageActive,
 }: {
 	onConnectMobile: () => void;
 	onOpenSettings: () => void;
 	onOpenUsage: () => void;
 	tabIndex: number;
-	usageActive: boolean;
 }) {
 	const { t } = useTranslation();
 	const { configured } = useCloudSession();
@@ -3420,26 +3403,11 @@ function FooterAccountRow({
 					</Pressable>
 				)}
 			</div>
-			<Tooltip>
-				<TooltipTrigger asChild>
-					<Button
-						data-telemetry-id="sidebar.usage"
-						aria-current={usageActive ? "page" : undefined}
-						aria-label={t("usage.title")}
-						onClick={onOpenUsage}
-						tabIndex={tabIndex}
-						data-active={usageActive || undefined}
-						className={FOOTER_ICON_BUTTON_SIZE}
-						size="none"
-						variant="quiet"
-					>
-						<span className="relative z-[1] grid place-items-center">
-							<Gauge aria-hidden="true" />
-						</span>
-					</Button>
-				</TooltipTrigger>
-				<TooltipContent>{t("usage.title")}</TooltipContent>
-			</Tooltip>
+			<SidebarSubscriptionAllowance
+				className={FOOTER_ICON_BUTTON_SIZE}
+				onOpenUsage={onOpenUsage}
+				tabIndex={tabIndex}
+			/>
 			<FooterMobileMenu onConnectMobile={onConnectMobile} tabIndex={tabIndex} />
 			{configured ? (
 				<Tooltip>

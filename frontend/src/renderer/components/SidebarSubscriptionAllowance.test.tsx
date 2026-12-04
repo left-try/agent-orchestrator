@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentAccount } from "../hooks/useAgentAccounts";
+import type { AgentAccount, AgentQuota } from "../hooks/useAgentAccounts";
 import type { AgentReadiness } from "../hooks/useAgentReadinessQuery";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import { useUiStore } from "../stores/ui-store";
@@ -16,10 +16,15 @@ const readinessState = vi.hoisted(() => ({
 	current: { data: { agents: [] } as AgentReadiness | undefined, isLoading: false, error: null as unknown },
 }));
 
+const quotasState = vi.hoisted(() => ({
+	current: { data: [] as AgentQuota[], isLoading: false, error: null as unknown },
+}));
+
 vi.mock("../hooks/useAgentAccounts", async (importOriginal) => ({
 	...(await importOriginal<typeof import("../hooks/useAgentAccounts")>()),
 	agentAccountProviderNames: { claude: "Claude Code", codex: "Codex" },
 	useAgentAccounts: () => accountsState.current,
+	useAgentQuotas: () => quotasState.current,
 }));
 
 vi.mock("../hooks/useAgentReadinessQuery", async (importOriginal) => ({
@@ -40,6 +45,7 @@ describe("SidebarSubscriptionAllowance", () => {
 	beforeEach(() => {
 		accountsState.current = { data: undefined, isLoading: true, error: null };
 		readinessState.current = { data: { agents: [] }, isLoading: false, error: null };
+		quotasState.current = { data: [], isLoading: false, error: null };
 		useUiStore.setState({ settingsModal: null });
 	});
 
@@ -53,7 +59,7 @@ describe("SidebarSubscriptionAllowance", () => {
 		expect(screen.getByRole("status")).toHaveTextContent("Loading");
 	});
 
-	it("shows remaining allowance for Codex/Claude and status rows for all other agents", async () => {
+	it("shows connected providers' quota rows and keeps the menu scrollable", async () => {
 		const user = userEvent.setup();
 		accountsState.current = {
 			isLoading: false,
@@ -99,12 +105,17 @@ describe("SidebarSubscriptionAllowance", () => {
 			isLoading: false,
 			error: null,
 			data: {
-				agents: [
-					agentReadiness("codex", "Codex"),
-					agentReadiness("agy", "Google Antigravity"),
-					agentReadiness("opencode", "OpenCode", { installation: "not_installed", authentication: "unauthorized" }),
-				],
+				agents: [agentReadiness("codex", "Codex"), agentReadiness("agy", "Google Antigravity"), agentReadiness("copilot", "GitHub Copilot"), agentReadiness("cursor", "Cursor"), agentReadiness("opencode", "OpenCode", { installation: "not_installed", authentication: "unauthorized" })],
 			},
+		};
+		quotasState.current = {
+			isLoading: false,
+			error: null,
+			data: [
+				{ agent: "agy", limits: { fetchedAt: new Date().toISOString(), windows: [{ id: "weekly", label: "Weekly", usedPercent: 40 }] } },
+				{ agent: "copilot", plan: "individual", limits: { fetchedAt: new Date().toISOString(), windows: [{ id: "premium", label: "Premium requests", usedPercent: 75 }] } },
+				{ agent: "cursor", limits: { fetchedAt: new Date().toISOString(), windows: [{ id: "total", label: "Included usage", usedPercent: 10 }] } },
+			],
 		};
 
 		renderAllowance();
@@ -112,35 +123,42 @@ describe("SidebarSubscriptionAllowance", () => {
 		expect(trigger).toHaveAttribute("aria-label", expect.stringContaining("20%"));
 
 		await user.click(trigger);
+		const menu = screen.getByTestId("sidebar-subscription-menu");
+		expect(menu.className).toContain("overflow-hidden");
+		expect(menu.className).toContain("max-h-");
+		expect(screen.getByTestId("sidebar-subscription-list").className).toContain("overflow-y-auto");
 		const rows = screen.getAllByTestId("sidebar-subscription-allowance");
-		expect(rows).toHaveLength(4);
+		expect(rows).toHaveLength(5);
 		expect(rows[0]).toHaveTextContent("Codex");
 		expect(rows[0]).toHaveTextContent("75%");
 		expect(rows[1]).toHaveTextContent("Claude Code");
 		expect(rows[1]).toHaveTextContent("20%");
 		expect(rows[2]).toHaveTextContent("Google Antigravity");
-		expect(rows[2]).toHaveTextContent("Signed in · limits not reported");
-		expect(rows[3]).toHaveTextContent("OpenCode");
-		expect(rows[3]).toHaveTextContent("Not installed");
+		expect(rows[2]).toHaveTextContent("60%");
+		expect(rows[3]).toHaveTextContent("GitHub Copilot");
+		expect(rows[3]).toHaveTextContent("25%");
+		expect(rows[4]).toHaveTextContent("Cursor");
+		expect(rows[4]).toHaveTextContent("90%");
+		expect(screen.queryByText("OpenCode")).not.toBeInTheDocument();
 
 		await user.click(screen.getByRole("menuitem"));
 		expect(useUiStore.getState().settingsModal).toMatchObject({ scope: "global", section: "harness" });
 	});
 
-	it("does not invent allowance percentages for unsupported providers", async () => {
+	it("hides disconnected agents and does not invent allowance percentages", async () => {
 		const user = userEvent.setup();
 		accountsState.current = { data: [], isLoading: false, error: null };
 		readinessState.current = {
 			isLoading: false,
 			error: null,
 			data: {
-				agents: [agentReadiness("gemini", "Gemini CLI", { authentication: "unauthorized" })],
+				agents: [agentReadiness("gemini", "Gemini CLI", { authentication: "unauthorized" }), agentReadiness("opencode", "OpenCode", { installation: "not_installed", authentication: "unauthorized" })],
 			},
 		};
 		renderAllowance();
 		await user.click(screen.getByTestId("sidebar-subscription-trigger"));
-		expect(screen.getByTestId("sidebar-subscription-allowance")).toHaveTextContent("Gemini CLI");
-		expect(screen.getByTestId("sidebar-subscription-allowance")).toHaveTextContent("Sign in required");
+		expect(screen.queryByTestId("sidebar-subscription-allowance")).not.toBeInTheDocument();
+		expect(screen.queryByText("OpenCode")).not.toBeInTheDocument();
 		expect(screen.queryByText(/% left/)).not.toBeInTheDocument();
 	});
 

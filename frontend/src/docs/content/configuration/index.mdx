@@ -82,6 +82,10 @@ Project `agentConfig.mode` selects a provider execution mode. It does not select
 
 Manage recurring tasks in **Automations**, reusable project actions in **Cues**, installed provider readiness in **Settings → Agents**, and persistent profiles/imports in **Settings → Browser**. These features have their own settings/resources rather than legacy YAML keys.
 
+## Agent subscription usage
+
+The sidebar can show usage limits reported by Claude Code, Codex, Antigravity, GitHub Copilot, and Cursor. For Copilot and Cursor, Orchestrator reads the access token already saved by the provider's CLI and sends it directly to that provider's usage endpoint; it does not store or return the token. These provider endpoints are not part of Orchestrator's API contract and may change or stop reporting limits. Antigravity usage comes from its own `agy /usage` command and does not require reading its token.
+
 <Cards>
 	<Card title="Projects" href="/configuration/projects" description="Configure one project and its session roles." />
 	<Card title="Automation reference" href="/configuration/lifecycle-automation" description="Understand built-in CI, review, and merge-conflict handling." />

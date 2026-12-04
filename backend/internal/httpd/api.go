@@ -36,6 +36,7 @@ type APIDeps struct {
 	Agents             controllers.AgentCatalog
 	CodexAccounts      controllers.CodexAccountService
 	AgentAccounts      controllers.AgentAccountService
+	AgentQuotas        controllers.AgentQuotaService
 	Projects           projectsvc.Manager
 	Sessions           controllers.SessionService
 	SessionMoves       controllers.SessionMover
@@ -181,6 +182,7 @@ type API struct {
 	agents        *controllers.AgentsController
 	codexAccounts *controllers.CodexAccountsController
 	agentAccounts *controllers.AgentAccountsController
+	agentQuotas   *controllers.AgentQuotasController
 	projects      *controllers.ProjectsController
 	sessions      *controllers.SessionsController
 	sessionForks  *controllers.SessionForksController
@@ -241,6 +243,7 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		},
 		codexAccounts: &controllers.CodexAccountsController{Svc: deps.CodexAccounts},
 		agentAccounts: newAgentAccountsController(deps),
+		agentQuotas:   &controllers.AgentQuotasController{Svc: deps.AgentQuotas},
 		projects: &controllers.ProjectsController{
 			Mgr: deps.Projects,
 		},
@@ -467,6 +470,7 @@ func (a *API) Register(root chi.Router) {
 			a.agents.Register(r)
 			a.codexAccounts.Register(r)
 			a.agentAccounts.Register(r)
+			a.agentQuotas.Register(r)
 			a.projects.Register(r)
 			a.sessions.Register(r)
 			a.sessionForks.Register(r)

@@ -3186,6 +3186,96 @@ type CueEnvelope struct {
 	Cue CueResponse `json:"cue"`
 }
 
+// BacklogIDParam identifies one saved backlog item.
+type BacklogIDParam struct { BacklogID string `path:"backlogId"` }
+type BacklogProjectIDParam struct { ProjectID string `path:"projectId"` }
+type BacklogListQuery struct { ProjectID string `query:"projectId"` }
+type CreateBacklogItemRequest struct {
+	OrchestratorSessionID string `json:"orchestratorSessionId,omitempty"`
+	Title string `json:"title" maxLength:"160"`
+	Summary string `json:"summary,omitempty" maxLength:"4096"`
+	Prompt string `json:"prompt,omitempty" maxLength:"16384"`
+}
+type UpdateBacklogItemRequest struct {
+	Title string `json:"title,omitempty" maxLength:"160"`
+	Summary string `json:"summary,omitempty" maxLength:"4096"`
+	Prompt string `json:"prompt,omitempty" maxLength:"16384"`
+	Status string `json:"status,omitempty" enum:"open,implemented"`
+}
+type ImplementBacklogItemRequest struct {
+	Harness string `json:"harness,omitempty"`
+	Model string `json:"model,omitempty"`
+	InterfaceMode string `json:"interfaceMode,omitempty" enum:"chat,tui"`
+	Async bool `json:"async,omitempty"`
+}
+type BacklogItemResponse struct {
+	ID string `json:"id"`
+	ProjectID string `json:"projectId"`
+	OrchestratorSessionID string `json:"orchestratorSessionId,omitempty"`
+	Title string `json:"title"`
+	Summary string `json:"summary,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+	Status string `json:"status" enum:"open,implemented"`
+	SpawnedSessionID string `json:"spawnedSessionId,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+type BacklogItemEnvelope struct { Item BacklogItemResponse `json:"item"` }
+type ListBacklogResponse struct { Items []BacklogItemResponse `json:"items"` }
+type ImplementBacklogItemResponse struct {
+	Item BacklogItemResponse `json:"item"`
+	SessionID string `json:"sessionId"`
+}
+
+// Storage DTOs back the local storage management API.
+type StoragePolicyDTO struct {
+	AutoCleanupEnabled bool `json:"autoCleanupEnabled"`
+	RetentionDays int `json:"retentionDays"`
+	MaxWorktreesPerProject int `json:"maxWorktreesPerProject"`
+}
+type ProjectStorageUsageDTO struct {
+	ProjectID string `json:"projectId"`
+	ProjectName string `json:"projectName"`
+	WorktreesBytes int64 `json:"worktreesBytes"`
+	WorktreeCount int `json:"worktreeCount"`
+	ActiveWorktreeCount int `json:"activeWorktreeCount"`
+	ReclaimableWorktreeCount int `json:"reclaimableWorktreeCount"`
+	ReclaimableBytes int64 `json:"reclaimableBytes"`
+	ArtifactsBytes int64 `json:"artifactsBytes"`
+	TotalBytes int64 `json:"totalBytes"`
+}
+type StorageUsageResponse struct {
+	DataDir string `json:"dataDir"`
+	TotalBytes int64 `json:"totalBytes"`
+	DatabaseBytes int64 `json:"databaseBytes"`
+	WorktreesBytes int64 `json:"worktreesBytes"`
+	WorktreeCount int `json:"worktreeCount"`
+	ArtifactsBytes int64 `json:"artifactsBytes"`
+	ArtifactCount int `json:"artifactCount"`
+	AttachmentsBytes int64 `json:"attachmentsBytes"`
+	OtherBytes int64 `json:"otherBytes"`
+	ReclaimableBytes int64 `json:"reclaimableBytes"`
+	Projects []ProjectStorageUsageDTO `json:"projects"`
+	Policy StoragePolicyDTO `json:"policy"`
+}
+type UpdateStoragePolicyRequest struct {
+	AutoCleanupEnabled bool `json:"autoCleanupEnabled"`
+	RetentionDays int `json:"retentionDays"`
+	MaxWorktreesPerProject int `json:"maxWorktreesPerProject"`
+}
+type StorageCleanupRequest struct {
+	ProjectID string `json:"projectId,omitempty"`
+	IncludeArtifactPreviews bool `json:"includeArtifactPreviews"`
+	OlderThanDays int `json:"olderThanDays,omitempty"`
+}
+type StorageCleanupResponse struct {
+	RemovedWorktrees int `json:"removedWorktrees"`
+	RemovedArtifactPreviews int `json:"removedArtifactPreviews"`
+	FreedBytes int64 `json:"freedBytes"`
+	SkippedDirty int `json:"skippedDirty"`
+	SkippedActive int `json:"skippedActive"`
+}
+
 // ConnectorIDParam is the {connectorId} path parameter of the /connectors/{connectorId} routes.
 type ConnectorIDParam struct {
 	ConnectorID string `path:"connectorId" description:"Connector ID or key."`
@@ -5213,6 +5303,25 @@ type AgentAccountResponse struct {
 // AgentAccountsResponse is the body of GET /agents/accounts.
 type AgentAccountsResponse struct {
 	Accounts []AgentAccountResponse `json:"accounts"`
+}
+
+// AgentQuotaListQuery documents GET /agents/quotas.
+type AgentQuotaListQuery struct {
+	Refresh bool `query:"refresh" description:"Read the quotas again even when the last reading is fresh."`
+}
+
+// AgentQuotaResponse reports subscription usage for an agent whose login is
+// managed by its own CLI rather than an Orchestrator account.
+type AgentQuotaResponse struct {
+	Agent  string                     `json:"agent"`
+	Plan   string                     `json:"plan,omitempty"`
+	Limits *domain.AgentAccountLimits `json:"limits,omitempty"`
+	Error  string                     `json:"error,omitempty"`
+}
+
+// AgentQuotasResponse is the body of GET /agents/quotas.
+type AgentQuotasResponse struct {
+	Quotas []AgentQuotaResponse `json:"quotas"`
 }
 
 // StartAgentAccountLoginRequest asks to add an account of a provider. Without

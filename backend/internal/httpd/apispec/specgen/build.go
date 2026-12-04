@@ -188,6 +188,9 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersAgentAccountUsageQuery":                    "AgentAccountUsageQuery",
 	"ControllersAgentAccountResponse":                      "AgentAccountResponse",
 	"ControllersAgentAccountsResponse":                     "AgentAccountsResponse",
+	"ControllersAgentQuotaListQuery":                       "AgentQuotaListQuery",
+	"ControllersAgentQuotaResponse":                        "AgentQuotaResponse",
+	"ControllersAgentQuotasResponse":                       "AgentQuotasResponse",
 	"ControllersUpdateAgentAccountRequest":                 "UpdateAgentAccountRequest",
 	"ControllersStartAgentAccountLoginRequest":             "StartAgentAccountLoginRequest",
 	"ControllersStartAgentAccountLoginResponse":            "StartAgentAccountLoginResponse",
@@ -3229,6 +3232,11 @@ func agentOperations() []operation {
 			method: http.MethodGet, path: "/api/v1/agents/accounts", id: "listAgentAccounts", tag: "agents",
 			summary: "List Claude Code, Codex, and Agy accounts with their limits", pathParams: []any{controllers.AgentAccountListQuery{}},
 			resps: []respUnit{{http.StatusOK, controllers.AgentAccountsResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/quotas", id: "listAgentQuotas", tag: "agents",
+			summary: "List subscription usage for Antigravity, GitHub Copilot and Cursor", pathParams: []any{controllers.AgentQuotaListQuery{}},
+			resps: []respUnit{{http.StatusOK, controllers.AgentQuotasResponse{}}, {http.StatusNotImplemented, envelope.APIError{}}},
 		},
 		{
 			method: http.MethodGet, path: "/api/v1/agents/accounts/usage", id: "getAgentAccountUsage", tag: "agents",

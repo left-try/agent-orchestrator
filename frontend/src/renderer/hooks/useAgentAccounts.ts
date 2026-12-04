@@ -18,6 +18,16 @@ export type AgentAccountApiKeyProvider = components["schemas"]["ControllersAddAg
 export type AgentAccountLimitWindow = components["schemas"]["AgentAccountLimitWindow"];
 export type AgentAccountLogin = components["schemas"]["StartAgentAccountLoginResponse"];
 export type AgentAccountUsageRow = components["schemas"]["AgentAccountUsageRow"];
+export type AgentQuota = components["schemas"]["AgentQuotaResponse"];
+
+export function useAgentQuotas(enabled = true, hostId?: HostId) {
+	return useQuery({
+		queryKey: ["agent-quotas", remoteHost(hostId)],
+		queryFn: async () => unwrap(await client(hostId).GET("/api/v1/agents/quotas"))?.quotas ?? [],
+		refetchInterval: 60_000,
+		enabled,
+	});
+}
 
 export const agentAccountsQueryKey = ["agent-accounts"] as const;
 const remoteHost = (hostId?: HostId) => (hostId && hostId !== LOCAL_HOST ? hostId : undefined);

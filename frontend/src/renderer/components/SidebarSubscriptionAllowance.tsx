@@ -5,6 +5,7 @@ import {
 	agentAccountProviderFor,
 	agentAccountProviderNames,
 	useAgentAccounts,
+	useAgentQuotas,
 	type AgentAccountLimitWindow,
 } from "../hooks/useAgentAccounts";
 import { useAgentReadinessQuery, type AgentReadinessSnapshot } from "../hooks/useAgentReadinessQuery";
@@ -52,27 +53,23 @@ function describeNonAccountAgent(agent: AgentReadinessSnapshot, t: (key: string,
 export function SidebarSubscriptionAllowance({
 	className,
 	tabIndex = 0,
+	onOpenUsage,
 }: {
 	className?: string;
 	tabIndex?: number;
+	onOpenUsage?: () => void;
 }) {
 	const { t, i18n } = useTranslation();
 	const accounts = useAgentAccounts();
+	const quotas = useAgentQuotas();
 	const readiness = useAgentReadinessQuery();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
 
 	const grouped = groupAccounts(accounts.data ?? []);
-	const accountRows: SubscriptionSummaryRow[] = grouped.flatMap(({ provider, accounts: providerAccounts }) => {
+	const accountRows: SubscriptionSummaryRow[] = grouped.flatMap(({ provider, accounts: providerAccounts }): SubscriptionSummaryRow[] => {
 		const defaultAccount = providerAccounts.find((candidate) => candidate.default);
-		if (!defaultAccount) return [];
+		if (!defaultAccount?.signedIn) return [];
 		const providerName = agentAccountProviderNames[provider];
-		if (!defaultAccount.signedIn) {
-			return [{
-				id: `provider-${provider}`,
-				name: providerName,
-				detail: t("sidebar.subscriptionAllowanceSignIn", { provider: providerName }),
-			}];
-		}
 		const tightestWindow = defaultAccount.limits?.windows.reduce<AgentAccountLimitWindow | undefined>(
 			(lowest, candidate) => {
 				if (!lowest || usedPercent(candidate.usedPercent) > usedPercent(lowest.usedPercent)) return candidate;
@@ -84,7 +81,7 @@ export function SidebarSubscriptionAllowance({
 			return [{
 				id: `provider-${provider}`,
 				name: providerName,
-				detail: t("sidebar.providerSubscriptionAllowanceUnavailable", { provider: providerName }),
+				detail: t("sidebar.providerSubscriptionAllowanceUnavailable", { provider: providerName, defaultValue: "{{provider}} limits unavailable" }),
 				checkedAt: defaultAccount.limits?.fetchedAt,
 				stale: Boolean(defaultAccount.problem || defaultAccount.problemKind),
 			}];
@@ -97,23 +94,63 @@ export function SidebarSubscriptionAllowance({
 		return [{
 			id: `provider-${provider}`,
 			name: providerName,
-			detail: t("sidebar.subscriptionAllowanceRemaining", {
+				detail: t("sidebar.subscriptionAllowanceRemaining", {
 				provider: providerName,
 				window: tightestWindow.label,
 				percent,
+					defaultValue: "{{provider}} · {{window}}: {{percent}} remaining",
 			}),
-			reset: reset ? t("sidebar.subscriptionAllowanceReset", { value: reset }) : undefined,
+				reset: reset ? t("sidebar.subscriptionAllowanceReset", { value: reset, defaultValue: "Resets in {{value}}" }) : undefined,
 			remainingPercent: remaining,
 			checkedAt: defaultAccount.limits?.fetchedAt,
 			stale: Boolean(defaultAccount.problem || defaultAccount.problemKind || accounts.error),
+		}];
+	});
+	const readinessByAgent = new Map((readiness.data?.agents ?? []).map((agent) => [agent.id, agent]));
+	const quotaAgents = new Set(["agy", "copilot", "cursor"]);
+	const reportedQuotaAgents = new Set((quotas.data ?? []).map((quota) => quota.agent));
+	const quotaNames: Record<string, string> = { agy: "Google Antigravity", copilot: "GitHub Copilot", cursor: "Cursor" };
+	const quotaRows: SubscriptionSummaryRow[] = (quotas.data ?? []).flatMap((quota): SubscriptionSummaryRow[] => {
+		const agent = readinessByAgent.get(quota.agent);
+		const connected = agent && agent.installation.state !== "not_installed"
+			&& (agent.authentication.state === "authorized" || agent.authentication.state === "configured");
+		if (!quota.limits && !connected) return [];
+		const name = agent?.label || quotaNames[quota.agent] || quota.agent;
+		const tightest = quota.limits?.windows.reduce<AgentAccountLimitWindow | undefined>(
+			(lowest, candidate) => !lowest || usedPercent(candidate.usedPercent) > usedPercent(lowest.usedPercent) ? candidate : lowest,
+			undefined,
+		);
+		if (!tightest) {
+			return [{
+				id: `quota-${quota.agent}`,
+				name,
+				detail: agent ? describeNonAccountAgent(agent, t as (key: string, fallback: string) => string) : t("sidebar.agentLimitsNotReported", "Signed in · limits not reported"),
+				checkedAt: quota.limits?.fetchedAt,
+				stale: Boolean(quota.error),
+			}];
+		}
+		const remaining = 100 - usedPercent(tightest.usedPercent);
+		const percent = new Intl.NumberFormat(i18n.language, { style: "percent", maximumFractionDigits: 0 }).format(remaining / 100);
+		const reset = formatCountdown(tightest.resetsAt, new Date(), i18n.language);
+		return [{
+			id: `quota-${quota.agent}`,
+			name,
+				detail: t("sidebar.subscriptionAllowanceRemaining", { provider: name, window: tightest.label, percent, defaultValue: "{{provider}} · {{window}}: {{percent}} remaining" }),
+				reset: reset ? t("sidebar.subscriptionAllowanceReset", { value: reset, defaultValue: "Resets in {{value}}" }) : undefined,
+			remainingPercent: remaining,
+			checkedAt: quota.limits?.fetchedAt,
+			stale: Boolean(quota.error),
 		}];
 	});
 
 	const coveredProviders = new Set(grouped.map((g) => g.provider));
 	const otherAgentRows: SubscriptionSummaryRow[] = (readiness.data?.agents ?? [])
 		.filter((agent) => {
+			if (quotaAgents.has(agent.id) && reportedQuotaAgents.has(agent.id)) return false;
 			const mapped = agentAccountProviderFor(agent.id);
-			return !mapped || !coveredProviders.has(mapped);
+			return (!mapped || !coveredProviders.has(mapped))
+				&& agent.installation.state !== "not_installed"
+				&& (agent.authentication.state === "authorized" || agent.authentication.state === "configured");
 		})
 		.map((agent) => ({
 			id: `agent-${agent.id}`,
@@ -122,17 +159,17 @@ export function SidebarSubscriptionAllowance({
 		}));
 
 	const allRows: SubscriptionSummaryRow[] =
-		accountRows.length > 0 || otherAgentRows.length > 0
-			? [...accountRows, ...otherAgentRows]
+		accountRows.length > 0 || quotaRows.length > 0 || otherAgentRows.length > 0
+			? [...accountRows, ...quotaRows, ...otherAgentRows]
 			: [{
 				id: "unavailable",
 				name: t("sidebar.subscriptionsHeading", "Agent subscriptions"),
 				detail: accounts.error
-					? t("sidebar.subscriptionAllowanceUnavailable")
-					: t("sidebar.subscriptionAllowanceNoAccounts"),
+						? t("sidebar.subscriptionAllowanceUnavailable", { defaultValue: "Subscription limits unavailable" })
+						: t("sidebar.subscriptionAllowanceNoAccounts", { defaultValue: "No connected agents" }),
 			}];
 
-	const lowestRemaining = accountRows.reduce<number | undefined>((min, row) => {
+	const lowestRemaining = [...accountRows, ...quotaRows].reduce<number | undefined>((min, row) => {
 		if (row.remainingPercent === undefined) return min;
 		return min === undefined ? row.remainingPercent : Math.min(min, row.remainingPercent);
 	}, undefined);
@@ -177,10 +214,10 @@ export function SidebarSubscriptionAllowance({
 				align="end"
 				sideOffset={8}
 				collisionPadding={8}
-				className="w-72 p-1.5"
+				className="flex max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] w-72 flex-col overflow-hidden p-1.5"
 				data-testid="sidebar-subscription-menu"
 			>
-				<div className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+				<div className="shrink-0 px-2 py-1 text-[11px] font-medium text-muted-foreground">
 					{t("sidebar.subscriptionsHeading", "Agent subscriptions")}
 				</div>
 				{accounts.isLoading && !accounts.data ? (
@@ -189,7 +226,7 @@ export function SidebarSubscriptionAllowance({
 						<span>{t("common.loading")}</span>
 					</div>
 				) : (
-					<div className="flex flex-col gap-1 py-0.5">
+					<div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overscroll-contain py-0.5" data-testid="sidebar-subscription-list">
 						{allRows.map((row) => {
 							const checkedAt = row.checkedAt
 								? row.stale
@@ -203,7 +240,7 @@ export function SidebarSubscriptionAllowance({
 							return (
 								<div
 									key={row.id}
-									className="flex flex-col gap-1 rounded-md px-2 py-1.5 text-xs"
+									className="flex shrink-0 flex-col gap-1 rounded-md px-2 py-1.5 text-xs"
 									data-testid="sidebar-subscription-allowance"
 								>
 									<div className="flex items-center justify-between gap-2">
@@ -240,8 +277,13 @@ export function SidebarSubscriptionAllowance({
 						})}
 					</div>
 				)}
-				<DropdownMenuSeparator />
-				<DropdownMenuItem onSelect={() => openGlobalSettings("harness")}>
+				<DropdownMenuSeparator className="shrink-0" />
+				{onOpenUsage ? (
+					<DropdownMenuItem className="shrink-0" onSelect={onOpenUsage}>
+						{t("usage.title")}
+					</DropdownMenuItem>
+				) : null}
+				<DropdownMenuItem className="shrink-0" onSelect={() => openGlobalSettings("harness")}>
 					{t("usage.limits.openSettings")}
 				</DropdownMenuItem>
 			</DropdownMenuContent>

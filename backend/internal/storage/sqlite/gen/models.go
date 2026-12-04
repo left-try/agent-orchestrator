@@ -194,6 +194,7 @@ type AppSetting struct {
 	AccountHandoff       bool
 	LimitHistory         bool
 	CommitAttribution    bool
+	KanbanConfig         string
 	SkillSharing         bool
 }
 
@@ -245,6 +246,19 @@ type AutomationRun struct {
 type AwakeState struct {
 	ID       int64
 	Document string
+}
+
+type BacklogItem struct {
+	ID                    domain.BacklogItemID
+	ProjectID             domain.ProjectID
+	OrchestratorSessionID string
+	Title                 string
+	Summary               string
+	Prompt                string
+	Status                domain.BacklogItemStatus
+	SpawnedSessionID      string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
 }
 
 type Bot struct {
@@ -342,6 +356,7 @@ type Conversation struct {
 	ActiveBranchID             string
 	OpencodeMode               string
 	AutoCompactWindow          string
+	WorkspaceFolder            string
 	QueueHeldTurnID            sql.NullString
 }
 
@@ -893,6 +908,7 @@ type Session struct {
 	DisplayNameExplicit              bool
 	AcceptedDeliveryID               string
 	AcceptedDeliveryLaunchID         string
+	WorkspaceFolder                  string
 	RoleAgent                        string
 	MovedTo                          string
 	MoveConversationPlaced           int64

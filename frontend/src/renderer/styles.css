@@ -3207,21 +3207,25 @@ body.is-resizing-x .session-split[data-workspace-resizing="true"] [data-slot="in
 	}
 
 	/* 1.2 + 3.2 — contextual folder/chevron; scale animates, opacity snaps; skip while drag ghost */
-	.group\/menu-item:hover:not([data-dragging="true"]) [data-project-folder-icon] {
+	.group\/menu-item:hover:not([data-dragging="true"]) [data-project-folder-icon],
+	.group\/folder-row:hover [data-workspace-folder-icon] {
 		scale: 0.8;
 		opacity: 0;
 	}
 
-	.group\/menu-item:hover:not([data-dragging="true"]) [data-project-chevron-icon] {
+	.group\/menu-item:hover:not([data-dragging="true"]) [data-project-chevron-icon],
+	.group\/folder-row:hover [data-workspace-chevron-icon] {
 		scale: 1;
 		opacity: 1;
 	}
 
-	.group\/menu-item:hover:not([data-dragging="true"]) [data-project-folder-visual][data-expanded] [data-project-chevron-icon] {
+	.group\/menu-item:hover:not([data-dragging="true"]) [data-project-folder-visual][data-expanded] [data-project-chevron-icon],
+	.group\/folder-row:hover [data-workspace-folder-visual][data-expanded] [data-workspace-chevron-icon] {
 		rotate: 90deg;
 	}
 
-	.group\/menu-item:not([data-dragging="true"]) [data-project-drag-row]:hover :is([data-project-label], [data-project-folder-visual]) {
+	.group\/menu-item:not([data-dragging="true"]) [data-project-drag-row]:hover :is([data-project-label], [data-project-folder-visual]),
+	.group\/folder-row:hover :is([data-folder-name], [data-workspace-folder-visual]) {
 		color: var(--color-foreground);
 	}
 
